@@ -209,6 +209,9 @@ func (s *OutreachSession) PrepareMessage(ctx context.Context, p DirectMessagePar
 	if err := validateOutreachText(p.Body, MessageLimit); err != nil {
 		return nil, err
 	}
+	if err := validateMessageFiles(p.Files); err != nil {
+		return nil, err
+	}
 	member, err := s.prepareMember(bound, p.ExpectedSenderURN, p.RecipientURN, p.RecipientProfileURL)
 	if err != nil {
 		return nil, err
@@ -298,6 +301,8 @@ type ConversationMessageParams struct {
 	RecipientURN      string
 	ExpectedSenderURN string
 	Body              string
+	// Files are optional, as on DirectMessageParams.
+	Files []MessageFile
 }
 
 // PreparedConversationMessage binds one conversation of the verified sender,
@@ -320,6 +325,9 @@ func (s *OutreachSession) PrepareConversationMessage(ctx context.Context, p Conv
 	}
 	defer done()
 	if err := validateOutreachText(p.Body, MessageLimit); err != nil {
+		return nil, err
+	}
+	if err := validateMessageFiles(p.Files); err != nil {
 		return nil, err
 	}
 	if err := s.requireSender(p.ExpectedSenderURN); err != nil {
@@ -359,16 +367,20 @@ func (p *PreparedConversationMessage) Send(ctx context.Context) (*MessageReceipt
 		return nil, err
 	}
 	defer done()
-	return p.write.session.client.sendConversationMessage(bound, p.params.Body, p.conversation, p.recipient, p.write.session.identity.URN, func() error { return p.write.check(bound) })
+	return p.write.session.client.sendConversationMessage(bound, p.params.Body, p.params.Files, p.conversation, p.recipient, p.write.session.identity.URN, func() error { return p.write.check(bound) })
 }
 
-func (c *Client) sendConversationMessage(ctx context.Context, text, conversation, recipient, sender string, guard func() error) (*MessageReceipt, error) {
+func (c *Client) sendConversationMessage(ctx context.Context, text string, attach []MessageFile, conversation, recipient, sender string, guard func() error) (*MessageReceipt, error) {
 	origin, tracking, err := messageToken()
 	if err != nil {
 		return nil, err
 	}
+	files, err := c.uploadMessageFiles(ctx, attach, guard)
+	if err != nil {
+		return nil, err
+	}
 	payload, _ := json.Marshal(map[string]any{
-		"message":    map[string]any{"body": map[string]any{"attributes": []any{}, "text": text}, "renderContentUnions": []any{}, "conversationUrn": conversation, "originToken": origin},
+		"message":    map[string]any{"body": map[string]any{"attributes": []any{}, "text": text}, "renderContentUnions": renderContentUnions(files), "conversationUrn": conversation, "originToken": origin},
 		"mailboxUrn": sender, "trackingId": tracking, "dedupeByClientGeneratedToken": false,
 	})
 	body, _, err := c.makeGuardedWriteRequest(ctx, apiBase+"/voyagerMessagingDashMessengerMessages?action=createMessage", payload, guard)
@@ -398,6 +410,9 @@ func (c *Client) sendConversationMessage(ctx context.Context, text, conversation
 	}
 	if observed, exists := value["body"]; exists && valueText(observed) != text {
 		return nil, unknownReceiptReason(writeUnknownRequestMismatch)
+	}
+	if !filesEchoed(value, files) {
+		return nil, unknownReceiptReason(writeUnknownAttachmentReceipt)
 	}
 	return &MessageReceipt{MessageURN: message, ConversationURN: created}, nil
 }

@@ -68,6 +68,39 @@ omits `x-li-track` until those values are supplied. After strict self verificati
 `VerifiedMemberURN` and `AuthSnapshot` let the host fence and encrypt legitimate
 cookie rotations.
 
+### Files on a message
+
+`DirectMessageParams.Files` and `ConversationMessageParams.Files` take up to
+`MessageFileLimit` (3) files, each a name, a bare MIME type and the bytes, up to
+`MessageFileMaxBytes` (10 MB) each and `MessageFilesMaxBytes` (10 MB) together.
+These are this SDK's caps, not LinkedIn's, which are unverified. The SDK checks
+count, size and name (no path separators or control characters, up to 200
+characters) before any request; the host decides which file types it allows.
+
+Send uploads each file as the web client does, then sends the text and the file
+references in one `createMessage`:
+
+1. `POST voyagerVideoDashMediaUploadMetadata?action=upload` with
+   `mediaUploadType: MESSAGING_FILE_ATTACHMENT`, the file name and size. The answer
+   must name a `urn:li:digitalmediaAsset:` and a single HTTPS upload URL on a
+   `linkedin.com` host; anything else is refused before the bytes go anywhere.
+2. `PUT` the bytes to that URL once, never replayed.
+3. `createMessage` with one `renderContentUnions` `file` entry per asset.
+
+Errors:
+
+- `ErrFileTooLarge` or `ErrInvalidParams`: refused before any request.
+- `ErrFileUploadFailed` (a `*FileUploadError` with the step and HTTP status): an
+  upload was refused or failed, so no message was sent. It is definite, never
+  `ErrWriteUnknown`, and the SDK never falls back to sending the text alone. A
+  rate limit or expired session also unwraps to `ErrRateLimited` or `ErrUnauthorized`.
+- `ErrWriteUnknown` with `WriteUnknownReason(err) == "attachment_receipt"`: the
+  message was sent but LinkedIn's answer does not name every uploaded asset, so
+  the text may have gone without a file. Treat it like any unknown write: don't repeat.
+
+The upload request shapes follow LinkedIn's web client; the tests use synthetic
+answers of that shape, and a host's live send is the delivery check.
+
 See [the contract and pinned protocol evidence](docs/outreach.md) for caps,
 receipt fidelity, unsupported actions, and outstanding live delivery gates.
 
