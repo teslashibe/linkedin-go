@@ -1,0 +1,2 @@
+0:{"states":[],"response":{"$type":"proto.sdui.responses.ServerRequestResponse","errors":[],"isRetryable":false,"completionAction":{"actions":[{"$type":"proto.sdui.actions.core.Navigate","value":{"url":"/mynetwork/invitation-manager/sent/"}},{"$type":"proto.sdui.actions.core.ShowToast","value":{"presetToast":{"category":"ToastPresetCategory_SUCCESS","text":["Invitation to Fixture withdrawn."]}}}]}}}
+1:"$Sreact.fragment"
