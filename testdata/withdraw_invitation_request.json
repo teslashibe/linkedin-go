@@ -1,0 +1,56 @@
+{
+  "requestId": "com.linkedin.sdui.requests.mynetwork.addaWithdrawInvitation",
+  "serverRequest": {
+    "requestId": "com.linkedin.sdui.requests.mynetwork.addaWithdrawInvitation",
+    "requestedArguments": {
+      "$type": "proto.sdui.actions.requests.RequestedArguments",
+      "requestedStateKeys": [
+        {"$type": "proto.sdui.StateKey", "value": "", "namespace": "", "isEncrypted": false,
+         "key": {"$type": "proto.sdui.Key", "value": {"$case": "id", "id": "guidedFlowNumSentInvites"}}},
+        {"$type": "proto.sdui.StateKey", "value": "", "namespace": "guidedFlowUrlAndPictureListNameSpace", "isEncrypted": false,
+         "key": {"$type": "proto.sdui.Key", "value": {"$case": "id", "id": "guidedFlowUrlAndPictureList"}}}
+      ],
+      "payload": {
+        "inviterActionType": "InviterActionType_WITHDRAW",
+        "inviteeVanityName": "recipient",
+        "firstName": "Fixture",
+        "lastName": "Recipient",
+        "profileUrn": "RECIPIENT",
+        "queryName": "ProfileMemberRelationshipRefreshById",
+        "firstFiveInviteCount": {"key": "guidedFlowNumSentInvites", "namespace": ""},
+        "guidedFlowUrlandProfileList": {"key": "guidedFlowUrlAndPictureList", "namespace": "guidedFlowUrlAndPictureListNameSpace"},
+        "invitationType": "GenericInvitationType_CONNECTION",
+        "invitationUrn": {"invitationId": "7000000000000000001"}
+      },
+      "requestMetadata": {"$type": "proto.sdui.common.RequestMetadata"}
+    }
+  },
+  "requestedArguments": {
+    "$type": "proto.sdui.actions.requests.RequestedArguments",
+    "requestedStateKeys": [
+      {"$type": "proto.sdui.StateKey", "value": "", "namespace": "", "isEncrypted": false,
+       "key": {"$type": "proto.sdui.Key", "value": {"$case": "id", "id": "guidedFlowNumSentInvites"}}},
+      {"$type": "proto.sdui.StateKey", "value": "", "namespace": "guidedFlowUrlAndPictureListNameSpace", "isEncrypted": false,
+       "key": {"$type": "proto.sdui.Key", "value": {"$case": "id", "id": "guidedFlowUrlAndPictureList"}}}
+    ],
+    "payload": {
+      "inviterActionType": "InviterActionType_WITHDRAW",
+      "inviteeVanityName": "recipient",
+      "firstName": "Fixture",
+      "lastName": "Recipient",
+      "profileUrn": "RECIPIENT",
+      "queryName": "ProfileMemberRelationshipRefreshById",
+      "firstFiveInviteCount": {"key": "guidedFlowNumSentInvites", "namespace": ""},
+      "guidedFlowUrlandProfileList": {"key": "guidedFlowUrlAndPictureList", "namespace": "guidedFlowUrlAndPictureListNameSpace"},
+      "invitationType": "GenericInvitationType_CONNECTION",
+      "invitationUrn": {"invitationId": "7000000000000000001"}
+    },
+    "requestMetadata": {"$type": "proto.sdui.common.RequestMetadata"}
+  },
+  "states": [],
+  "screenId": "com.linkedin.sdui.flagshipnav.mynetwork.invitations.WithdrawConfirmationDialog",
+  "knownTemplateIds": [],
+  "isApfcEnabled": false,
+  "isStreaming": false,
+  "rumPageKey": ""
+}

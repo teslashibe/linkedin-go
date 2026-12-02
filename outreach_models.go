@@ -71,6 +71,24 @@ type InvitationReceipt struct {
 	RecipientURN  string `json:"recipientUrn"`
 }
 
+// WithdrawInvitationParams names one pending invitation the sender sent.
+// RecipientProfileURL supplies the vanity name and display name LinkedIn's
+// withdraw request carries; the profile it resolves must be RecipientURN.
+type WithdrawInvitationParams struct {
+	ExpectedSenderURN   string
+	RecipientURN        string
+	RecipientProfileURL string
+	InvitationURN       string
+}
+
+// WithdrawInvitationReceipt records a withdrawal LinkedIn confirmed. Callers
+// should still read the member's relationship back before treating the
+// invitation as gone.
+type WithdrawInvitationReceipt struct {
+	InvitationURN string `json:"invitationUrn"`
+	RecipientURN  string `json:"recipientUrn"`
+}
+
 var (
 	ErrIdentityUnavailable       = errors.New("linkedin: authenticated identity unavailable")
 	ErrSenderIdentityMismatch    = errors.New("linkedin: authenticated sender identity changed")
@@ -80,6 +98,9 @@ var (
 	ErrInvitationPending         = errors.New("linkedin: invitation is already pending")
 	ErrEmailRequired             = errors.New("linkedin: recipient email is required")
 	ErrNoteUnavailable           = errors.New("linkedin: personalized invitation note is unavailable")
+	// ErrInvitationNotPending means the named invitation is not the member's
+	// pending invitation: there is none, or a different one is pending.
+	ErrInvitationNotPending = errors.New("linkedin: invitation is not pending")
 	// ErrCannotResendYet is recipient-scoped: LinkedIn refuses a new invitation
 	// to this member for now, typically after a recently withdrawn invitation.
 	ErrCannotResendYet = errors.New("linkedin: recipient cannot be invited again yet")
@@ -115,6 +136,7 @@ const (
 	writeUnknownCommentReceipt      = "comment_receipt"
 	writeUnknownCommentHeader       = "comment_header"
 	writeUnknownInvitationReceipt   = "invitation_receipt"
+	writeUnknownWithdrawalReceipt   = "withdrawal_receipt"
 	writeUnknownIdentityMismatch    = "identity_mismatch"
 	writeUnknownRequestMismatch     = "request_mismatch"
 	commentReceiptIDType            = "id_type"
@@ -144,7 +166,8 @@ func WriteUnknownReason(err error) string {
 		case writeUnknownTransport, writeUnknownResponseBody, writeUnknownResponseContent,
 			writeUnknownResponseStatus, writeUnknownCreationValue, writeUnknownMessageReceipt,
 			writeUnknownConversationReceipt, writeUnknownCommentReceipt, writeUnknownCommentHeader,
-			writeUnknownInvitationReceipt, writeUnknownIdentityMismatch, writeUnknownRequestMismatch:
+			writeUnknownInvitationReceipt, writeUnknownWithdrawalReceipt, writeUnknownIdentityMismatch,
+			writeUnknownRequestMismatch:
 			return outcome.unknownReason
 		}
 	}
