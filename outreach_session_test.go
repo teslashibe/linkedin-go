@@ -77,8 +77,12 @@ func TestConversationMessageRefusesBeforeAnyWrite(t *testing.T) {
 	}{
 		{"another sender", func(p *ConversationMessageParams) { p.ExpectedSenderURN = "urn:li:fsd_profile:OTHER" }, ErrSenderIdentityMismatch},
 		{"another mailbox's conversation", func(p *ConversationMessageParams) { p.ConversationURN = other }, ErrInvalidParams},
-		{"a bare conversation id", func(p *ConversationMessageParams) { p.ConversationURN = "urn:li:msg_conversation:" + createdConversationID }, ErrInvalidParams},
-		{"a malformed conversation", func(p *ConversationMessageParams) { p.ConversationURN = "urn:li:msg_conversation:(urn:li:fsd_profile:SELF,a b)" }, ErrInvalidParams},
+		{"a bare conversation id", func(p *ConversationMessageParams) {
+			p.ConversationURN = "urn:li:msg_conversation:" + createdConversationID
+		}, ErrInvalidParams},
+		{"a malformed conversation", func(p *ConversationMessageParams) {
+			p.ConversationURN = "urn:li:msg_conversation:(urn:li:fsd_profile:SELF,a b)"
+		}, ErrInvalidParams},
 		{"no recipient", func(p *ConversationMessageParams) { p.RecipientURN = "" }, ErrInvalidParams},
 		{"the sender as recipient", func(p *ConversationMessageParams) { p.RecipientURN = "urn:li:fsd_profile:SELF" }, ErrInvalidParams},
 		{"blank text", func(p *ConversationMessageParams) { p.Body = " \n" }, ErrInvalidParams},

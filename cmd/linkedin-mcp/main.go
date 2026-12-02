@@ -71,8 +71,8 @@ func loadAuth() (linkedin.Auth, error) {
 
 	if cfg.LiAt == "" || cfg.CSRFToken == "" {
 		return linkedin.Auth{}, fmt.Errorf(
-			"LinkedIn credentials not found.\n" +
-				"Add them to %s or set LI_AT and CSRF_TOKEN env vars.\n" +
+			"LinkedIn credentials not found.\n"+
+				"Add them to %s or set LI_AT and CSRF_TOKEN env vars.\n"+
 				"Get cookies from browser DevTools > Application > Cookies on linkedin.com",
 			defaultConfigPath(),
 		)
