@@ -44,6 +44,9 @@ type DirectMessageParams struct {
 	RecipientProfileURL string
 	ExpectedSenderURN   string
 	Body                string
+	// Files are optional, up to MessageFileLimit. Each is uploaded before the
+	// message is sent; if any upload fails, no message is sent.
+	Files []MessageFile
 }
 
 type MessageReceipt struct {
@@ -139,6 +142,7 @@ const (
 	writeUnknownWithdrawalReceipt   = "withdrawal_receipt"
 	writeUnknownIdentityMismatch    = "identity_mismatch"
 	writeUnknownRequestMismatch     = "request_mismatch"
+	writeUnknownAttachmentReceipt   = "attachment_receipt"
 	commentReceiptIDType            = "id_type"
 	commentReceiptIDInvalid         = "id_invalid"
 	commentReceiptPostMismatch      = "post_mismatch"
@@ -167,7 +171,7 @@ func WriteUnknownReason(err error) string {
 			writeUnknownResponseStatus, writeUnknownCreationValue, writeUnknownMessageReceipt,
 			writeUnknownConversationReceipt, writeUnknownCommentReceipt, writeUnknownCommentHeader,
 			writeUnknownInvitationReceipt, writeUnknownWithdrawalReceipt, writeUnknownIdentityMismatch,
-			writeUnknownRequestMismatch:
+			writeUnknownRequestMismatch, writeUnknownAttachmentReceipt:
 			return outcome.unknownReason
 		}
 	}

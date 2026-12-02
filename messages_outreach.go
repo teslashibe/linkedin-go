@@ -14,6 +14,9 @@ func (c *Client) SendMessageWithReceipt(ctx context.Context, p DirectMessagePara
 	if err := validateOutreachText(p.Body, MessageLimit); err != nil {
 		return nil, err
 	}
+	if err := validateMessageFiles(p.Files); err != nil {
+		return nil, err
+	}
 	recipient, err := CanonicalMemberURN(p.RecipientURN)
 	if err != nil {
 		return nil, ErrInvalidParams
@@ -50,8 +53,12 @@ func (c *Client) sendDirectMessage(ctx context.Context, p DirectMessageParams, r
 	if err != nil {
 		return nil, err
 	}
+	files, err := c.uploadMessageFiles(ctx, p.Files, guard)
+	if err != nil {
+		return nil, err
+	}
 	payload, _ := json.Marshal(map[string]any{
-		"message":    map[string]any{"body": map[string]any{"attributes": []any{}, "text": p.Body}, "renderContentUnions": []any{}, "originToken": origin},
+		"message":    map[string]any{"body": map[string]any{"attributes": []any{}, "text": p.Body}, "renderContentUnions": renderContentUnions(files), "originToken": origin},
 		"mailboxUrn": sender, "trackingId": tracking, "dedupeByClientGeneratedToken": false,
 		"hostRecipientUrns": []string{recipient},
 	})
@@ -79,6 +86,9 @@ func (c *Client) sendDirectMessage(ctx context.Context, p DirectMessageParams, r
 	}
 	if observed, exists := value["body"]; exists && valueText(observed) != p.Body {
 		return nil, unknownReceiptReason(writeUnknownRequestMismatch)
+	}
+	if !filesEchoed(value, files) {
+		return nil, unknownReceiptReason(writeUnknownAttachmentReceipt)
 	}
 	return &MessageReceipt{MessageURN: message, ConversationURN: conversation}, nil
 }
