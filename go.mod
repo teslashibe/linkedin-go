@@ -2,6 +2,8 @@ module github.com/teslashibe/linkedin-go
 
 go 1.25.5
 
+toolchain go1.26.11
+
 require (
 	github.com/mark3labs/mcp-go v0.54.0
 	github.com/teslashibe/mcptool v0.1.0
