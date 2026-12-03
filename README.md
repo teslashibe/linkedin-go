@@ -80,7 +80,8 @@ characters) before any request; the host decides which file types it allows.
 Send uploads each file as the web client does, then sends the text and the file
 references in one `createMessage`:
 
-1. `POST voyagerVideoDashMediaUploadMetadata?action=upload` with
+1. `POST voyagerMediaUploadMetadata?action=upload` (and, only if that answers 400
+   or 404, `voyagerVideoDashMediaUploadMetadata?action=upload`) with
    `mediaUploadType: MESSAGING_FILE_ATTACHMENT`, the file name and size. The answer
    must name a `urn:li:digitalmediaAsset:` and a single HTTPS upload URL on a
    `linkedin.com` host; anything else is refused before the bytes go anywhere.
@@ -90,7 +91,9 @@ references in one `createMessage`:
 Errors:
 
 - `ErrFileTooLarge` or `ErrInvalidParams`: refused before any request.
-- `ErrFileUploadFailed` (a `*FileUploadError` with the step and HTTP status): an
+- `ErrFileUploadFailed` (a `*FileUploadError` with the step, HTTP status, a bounded
+  `Reason` from `FileUploadReasons`, the registration `Endpoint`, the `UploadHost`
+  and LinkedIn's error codes in `Observation`; `Detail()` is one log-safe line): an
   upload was refused or failed, so no message was sent. It is definite, never
   `ErrWriteUnknown`, and the SDK never falls back to sending the text alone. A
   rate limit or expired session also unwraps to `ErrRateLimited` or `ErrUnauthorized`.
