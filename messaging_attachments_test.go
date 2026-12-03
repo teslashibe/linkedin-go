@@ -31,12 +31,13 @@ func uploadMetadataFixture(asset, uploadURL string) string {
 }
 
 type attachmentTrace struct {
-	mu       sync.Mutex
-	steps    []string
-	register []map[string]any
-	puts     [][]byte
-	putHdr   []http.Header
-	messages []map[string]any
+	mu        sync.Mutex
+	endpoints []string
+	steps     []string
+	register  []map[string]any
+	puts      [][]byte
+	putHdr    []http.Header
+	messages  []map[string]any
 }
 
 func (tr *attachmentTrace) add(step string) {
@@ -58,8 +59,11 @@ func (tr *attachmentTrace) count(step string) int {
 }
 
 type attachmentServer struct {
-	degree   int
+	degree int
+	// register answers the nth registration; endpoint is "media" or
+	// "video_dash".
 	register func(n int) (int, string)
+	byPath   func(endpoint string, n int) (int, string)
 	put      func(n int) int
 	echo     func(message map[string]any) map[string]any
 }
@@ -86,7 +90,11 @@ func attachmentClient(t *testing.T, tr *attachmentTrace, srv attachmentServer) *
 		switch {
 		case req.Method == http.MethodGet:
 			return fixtureRead(req, srv.degree), nil
-		case req.Method == http.MethodPost && req.URL.Path == "/voyager/api/voyagerVideoDashMediaUploadMetadata" && req.URL.Query().Get("action") == "upload":
+		case req.Method == http.MethodPost && (req.URL.Path == "/voyager/api/voyagerMediaUploadMetadata" || req.URL.Path == "/voyager/api/voyagerVideoDashMediaUploadMetadata") && req.URL.Query().Get("action") == "upload":
+			endpoint := "media"
+			if strings.Contains(req.URL.Path, "VideoDash") {
+				endpoint = "video_dash"
+			}
 			if req.GetBody != nil {
 				t.Fatal("replayable upload registration")
 			}
@@ -96,9 +104,14 @@ func attachmentClient(t *testing.T, tr *attachmentTrace, srv attachmentServer) *
 			}
 			tr.mu.Lock()
 			tr.register = append(tr.register, payload)
+			tr.endpoints = append(tr.endpoints, endpoint)
 			n := len(tr.register)
 			tr.mu.Unlock()
 			tr.add("register")
+			if srv.byPath != nil {
+				status, body := srv.byPath(endpoint, n)
+				return response(req, status, body), nil
+			}
 			status, body := srv.register(n)
 			return response(req, status, body), nil
 		case req.Method == http.MethodPut && strings.HasPrefix(req.URL.String(), "https://www.linkedin.com/dms-uploads/"):
@@ -357,6 +370,90 @@ func TestMessageFileMissingFromEchoIsUnknown(t *testing.T) {
 			v["renderContent"] = message["renderContentUnions"]
 			return v
 		}})
+		if _, err := c.SendMessageWithReceipt(context.Background(), dmParams(csvFile())); err != nil {
+			t.Fatal(err)
+		}
+	})
+}
+
+// A 404 or 400 from the messaging media endpoint tries the dash endpoint
+// once; any other refusal stops at once. Each failure names its step,
+// status, reason, endpoint and LinkedIn's error codes, never its text.
+func TestMessageFileRegistrationFallbackAndDiagnostics(t *testing.T) {
+	t.Run("404 then the dash endpoint", func(t *testing.T) {
+		tr := &attachmentTrace{}
+		c := attachmentClient(t, tr, attachmentServer{degree: 1, byPath: func(endpoint string, _ int) (int, string) {
+			if endpoint == "media" {
+				return 404, `{"status":404}`
+			}
+			return 200, uploadMetadataFixture(fixtureAssetURN, fixtureUploadURL)
+		}})
+		if _, err := c.SendMessageWithReceipt(context.Background(), dmParams(csvFile())); err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.Join(tr.endpoints, ","); got != "media,video_dash" || tr.count("message") != 1 {
+			t.Fatalf("endpoints %s steps %v", got, tr.steps)
+		}
+	})
+	t.Run("both refused", func(t *testing.T) {
+		tr := &attachmentTrace{}
+		c := attachmentClient(t, tr, attachmentServer{degree: 1, byPath: func(string, int) (int, string) {
+			return 400, `{"status":400,"serviceErrorCode":100,"code":"ILLEGAL_ARGUMENT","message":"secret provider text"}`
+		}})
+		_, err := c.SendMessageWithReceipt(context.Background(), dmParams(csvFile()))
+		var upload *FileUploadError
+		if !errors.As(err, &upload) || upload.Step != "register" || upload.StatusCode != 400 || upload.Reason != "refused" || upload.Endpoint != "video_dash" {
+			t.Fatalf("err %+v", upload)
+		}
+		detail := upload.Detail()
+		if !strings.Contains(detail, "step=register status=400 reason=refused endpoint=video_dash") || strings.Contains(detail, "secret") {
+			t.Fatalf("detail %q", detail)
+		}
+		if got := strings.Join(tr.endpoints, ","); got != "media,video_dash" || tr.count("message") != 0 {
+			t.Fatalf("endpoints %s", got)
+		}
+	})
+	t.Run("403 stops at once", func(t *testing.T) {
+		tr := &attachmentTrace{}
+		c := attachmentClient(t, tr, attachmentServer{degree: 1, byPath: func(string, int) (int, string) { return 403, `{"status":403}` }})
+		_, err := c.SendMessageWithReceipt(context.Background(), dmParams(csvFile()))
+		var upload *FileUploadError
+		if !errors.As(err, &upload) || upload.Reason != "refused" || upload.Endpoint != "media" || len(tr.endpoints) != 1 {
+			t.Fatalf("err %+v endpoints %v", upload, tr.endpoints)
+		}
+	})
+	t.Run("upload host and reason on a refused PUT", func(t *testing.T) {
+		tr := &attachmentTrace{}
+		c := attachmentClient(t, tr, attachmentServer{degree: 1, put: func(int) int { return 415 }})
+		_, err := c.SendMessageWithReceipt(context.Background(), dmParams(csvFile()))
+		var upload *FileUploadError
+		if !errors.As(err, &upload) || upload.Step != "upload" || upload.StatusCode != 415 || upload.Reason != "refused" || upload.UploadHost != "www.linkedin.com" || upload.Endpoint != "media" {
+			t.Fatalf("err %+v", upload)
+		}
+		if strings.Contains(upload.Detail(), "dms-uploads") || strings.Contains(upload.Detail(), "ut=") {
+			t.Fatalf("detail leaks the upload path: %q", upload.Detail())
+		}
+	})
+	t.Run("bad registration answers name their reason", func(t *testing.T) {
+		for want, body := range map[string]string{
+			"bad_response": `{"data":{}}`,
+			"no_asset":     `{"data":{"value":{"singleUploadUrl":"` + fixtureUploadURL + `"}}}`,
+			"upload_url":   uploadMetadataFixture(fixtureAssetURN, "https://uploads.example.com/put"),
+			"multipart":    strings.Replace(uploadMetadataFixture(fixtureAssetURN, fixtureUploadURL), `"SINGLE"`, `"MULTIPART"`, 1),
+		} {
+			tr := &attachmentTrace{}
+			c := attachmentClient(t, tr, attachmentServer{degree: 1, register: func(int) (int, string) { return 200, body }})
+			_, err := c.SendMessageWithReceipt(context.Background(), dmParams(csvFile()))
+			var upload *FileUploadError
+			if !errors.As(err, &upload) || upload.Reason != want {
+				t.Fatalf("%s: %+v", want, upload)
+			}
+		}
+	})
+	t.Run("an answer that references an included entity", func(t *testing.T) {
+		tr := &attachmentTrace{}
+		body := `{"data":{"*value":"urn:li:fsd_mediaUpload:1"},"included":[{"entityUrn":"urn:li:fsd_mediaUpload:1","urn":"` + fixtureAssetURN + `","type":"SINGLE","singleUploadUrl":"` + fixtureUploadURL + `"}]}`
+		c := attachmentClient(t, tr, attachmentServer{degree: 1, register: func(int) (int, string) { return 200, body }})
 		if _, err := c.SendMessageWithReceipt(context.Background(), dmParams(csvFile())); err != nil {
 			t.Fatal(err)
 		}
