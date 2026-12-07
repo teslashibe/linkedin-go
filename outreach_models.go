@@ -104,6 +104,10 @@ var (
 	// ErrInvitationNotPending means the named invitation is not the member's
 	// pending invitation: there is none, or a different one is pending.
 	ErrInvitationNotPending = errors.New("linkedin: invitation is not pending")
+	// ErrWithdrawalNotStarted means the withdrawal request itself was never
+	// sent: opening its confirmation dialog failed, or a check between the two
+	// did. Nothing was withdrawn. It never accompanies ErrWriteUnknown.
+	ErrWithdrawalNotStarted = errors.New("linkedin: invitation withdrawal was not sent")
 	// ErrCannotResendYet is recipient-scoped: LinkedIn refuses a new invitation
 	// to this member for now, typically after a recently withdrawn invitation.
 	ErrCannotResendYet = errors.New("linkedin: recipient cannot be invited again yet")

@@ -1,0 +1,29 @@
+{
+  "clientArguments": {
+    "$type": "proto.sdui.actions.requests.RequestedArguments",
+    "requestedStateKeys": [],
+    "payload": {
+      "profileUrn": "RECIPIENT",
+      "queryName": "ProfileMemberRelationshipRefreshById",
+      "trackingActionType": "INVITATION_MANAGER_WITHDRAW",
+      "invitationType": 1,
+      "inviterActionType": 2,
+      "inviteeVanityName": "recipient",
+      "firstName": "Fixture",
+      "lastName": "Recipient",
+      "cardRef": {
+        "key": "auto-component-UUID"
+      },
+      "invitationUrn": {
+        "invitationId": "7000000000000000001"
+      }
+    },
+    "requestMetadata": {
+      "$type": "proto.sdui.common.RequestMetadata"
+    },
+    "states": [],
+    "screenId": "com.linkedin.sdui.flagshipnav.mynetwork.invitations.WithdrawConfirmationDialog",
+    "knownTemplateIds": []
+  },
+  "isModal": true
+}
