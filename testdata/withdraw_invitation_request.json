@@ -5,10 +5,24 @@
     "requestedArguments": {
       "$type": "proto.sdui.actions.requests.RequestedArguments",
       "requestedStateKeys": [
-        {"$type": "proto.sdui.StateKey", "value": "", "namespace": "", "isEncrypted": false,
-         "key": {"$type": "proto.sdui.Key", "value": {"$case": "id", "id": "guidedFlowNumSentInvites"}}},
-        {"$type": "proto.sdui.StateKey", "value": "", "namespace": "guidedFlowUrlAndPictureListNameSpace", "isEncrypted": false,
-         "key": {"$type": "proto.sdui.Key", "value": {"$case": "id", "id": "guidedFlowUrlAndPictureList"}}}
+        {
+          "key": {
+            "value": {
+              "$case": "id",
+              "id": "guidedFlowNumSentInvites"
+            }
+          },
+          "namespace": ""
+        },
+        {
+          "key": {
+            "value": {
+              "$case": "id",
+              "id": "guidedFlowUrlAndPictureList"
+            }
+          },
+          "namespace": "guidedFlowUrlAndPictureListNameSpace"
+        }
       ],
       "payload": {
         "inviterActionType": "InviterActionType_WITHDRAW",
@@ -17,21 +31,67 @@
         "lastName": "Recipient",
         "profileUrn": "RECIPIENT",
         "queryName": "ProfileMemberRelationshipRefreshById",
-        "firstFiveInviteCount": {"key": "guidedFlowNumSentInvites", "namespace": ""},
-        "guidedFlowUrlandProfileList": {"key": "guidedFlowUrlAndPictureList", "namespace": "guidedFlowUrlAndPictureListNameSpace"},
+        "firstFiveInviteCount": {
+          "key": "guidedFlowNumSentInvites",
+          "namespace": ""
+        },
+        "guidedFlowUrlandProfileList": {
+          "key": "guidedFlowUrlAndPictureList",
+          "namespace": "guidedFlowUrlAndPictureListNameSpace"
+        },
         "invitationType": "GenericInvitationType_CONNECTION",
-        "invitationUrn": {"invitationId": "7000000000000000001"}
+        "invitationUrn": {
+          "invitationId": "7000000000000000001"
+        }
       },
-      "requestMetadata": {"$type": "proto.sdui.common.RequestMetadata"}
+      "requestMetadata": {
+        "$type": "proto.sdui.common.RequestMetadata"
+      }
+    },
+    "onClientRequestFailureAction": {
+      "actions": [
+        {
+          "$type": "proto.sdui.actions.core.ShowToast",
+          "value": {
+            "duration": "ToastDuration_UNKNOWN",
+            "key": "UUID",
+            "presetToast": {
+              "category": "ToastPresetCategory_ERROR",
+              "text": {
+                "_payload": {
+                  "status": "resolved_model",
+                  "value": "[\"Sorry, unable to withdraw invitation to Fixture. Please try again.\"]",
+                  "reason": {}
+                }
+              }
+            }
+          }
+        }
+      ]
     }
   },
+  "states": [],
   "requestedArguments": {
     "$type": "proto.sdui.actions.requests.RequestedArguments",
     "requestedStateKeys": [
-      {"$type": "proto.sdui.StateKey", "value": "", "namespace": "", "isEncrypted": false,
-       "key": {"$type": "proto.sdui.Key", "value": {"$case": "id", "id": "guidedFlowNumSentInvites"}}},
-      {"$type": "proto.sdui.StateKey", "value": "", "namespace": "guidedFlowUrlAndPictureListNameSpace", "isEncrypted": false,
-       "key": {"$type": "proto.sdui.Key", "value": {"$case": "id", "id": "guidedFlowUrlAndPictureList"}}}
+      {
+        "key": {
+          "value": {
+            "$case": "id",
+            "id": "guidedFlowNumSentInvites"
+          }
+        },
+        "namespace": ""
+      },
+      {
+        "key": {
+          "value": {
+            "$case": "id",
+            "id": "guidedFlowUrlAndPictureList"
+          }
+        },
+        "namespace": "guidedFlowUrlAndPictureListNameSpace"
+      }
     ],
     "payload": {
       "inviterActionType": "InviterActionType_WITHDRAW",
@@ -40,17 +100,23 @@
       "lastName": "Recipient",
       "profileUrn": "RECIPIENT",
       "queryName": "ProfileMemberRelationshipRefreshById",
-      "firstFiveInviteCount": {"key": "guidedFlowNumSentInvites", "namespace": ""},
-      "guidedFlowUrlandProfileList": {"key": "guidedFlowUrlAndPictureList", "namespace": "guidedFlowUrlAndPictureListNameSpace"},
+      "firstFiveInviteCount": {
+        "key": "guidedFlowNumSentInvites",
+        "namespace": ""
+      },
+      "guidedFlowUrlandProfileList": {
+        "key": "guidedFlowUrlAndPictureList",
+        "namespace": "guidedFlowUrlAndPictureListNameSpace"
+      },
       "invitationType": "GenericInvitationType_CONNECTION",
-      "invitationUrn": {"invitationId": "7000000000000000001"}
+      "invitationUrn": {
+        "invitationId": "7000000000000000001"
+      }
     },
-    "requestMetadata": {"$type": "proto.sdui.common.RequestMetadata"}
+    "requestMetadata": {
+      "$type": "proto.sdui.common.RequestMetadata"
+    }
   },
-  "states": [],
   "screenId": "com.linkedin.sdui.flagshipnav.mynetwork.invitations.WithdrawConfirmationDialog",
-  "knownTemplateIds": [],
-  "isApfcEnabled": false,
-  "isStreaming": false,
-  "rumPageKey": ""
+  "knownTemplateIds": []
 }

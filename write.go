@@ -39,6 +39,14 @@ func (c *Client) makeWriteRequest(ctx context.Context, requestURL string, payloa
 }
 
 func (c *Client) makeGuardedWriteRequest(ctx context.Context, requestURL string, payload []byte, guard func() error) ([]byte, http.Header, error) {
+	return c.makeWriteRequestAs(ctx, requestURL, payload, guard, func(headers map[string]string) {
+		c.applyVoyagerHeaders(headers, requestURL, true)
+	})
+}
+
+// makeWriteRequestAs is the one write path, with the headers of the LinkedIn
+// web surface being written to. Every error but a *WriteError precedes dispatch.
+func (c *Client) makeWriteRequestAs(ctx context.Context, requestURL string, payload []byte, guard func() error, apply func(map[string]string)) ([]byte, http.Header, error) {
 	if guard != nil {
 		ctx = context.WithValue(ctx, preparedWriteGuardKey{}, guard)
 	}
@@ -66,7 +74,7 @@ func (c *Client) makeGuardedWriteRequest(ctx context.Context, requestURL string,
 	// Disallow transport or redirect replay, including a 307/308 with a body.
 	req.GetBody = nil
 	headers := map[string]string{}
-	c.applyVoyagerHeaders(headers, requestURL, true)
+	apply(headers)
 	for name, value := range headers {
 		req.Header.Set(name, value)
 	}

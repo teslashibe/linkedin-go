@@ -3,6 +3,7 @@ package linkedin
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"io"
@@ -18,8 +19,9 @@ import (
 	"time"
 )
 
-// Withdraw fixtures are cleaned from the smore-agents#799 capture: every name,
-// profile id, vanity name and invitation id is a placeholder.
+// Withdraw fixtures are cleaned from the smore-agents#803 capture of 2026-12-07:
+// every name, profile id, vanity name and invitation id is a placeholder, and
+// UUID stands for an id the page generates.
 const withdrawInvitationURN = "urn:li:fsd_invitation:7000000000000000001"
 
 func withdrawParams() WithdrawInvitationParams {
@@ -42,16 +44,17 @@ func withdrawFixture(t *testing.T, name string) string {
 
 func rscResponse(req *http.Request, status int, body string) *http.Response {
 	r := response(req, status, body)
-	r.Header.Set("Content-Type", "text/x-component")
+	r.Header.Set("Content-Type", "application/octet-stream")
 	return r
 }
 
-// withdrawServer answers the sender, profile and relationship reads, and hands
-// every POST to post. The relationship reads after first write when one ran.
+// withdrawServer answers the sender, profile and relationship reads, hands each
+// confirmation dialog to dialog and every other POST, the withdrawals it counts
+// as writes, to post. The relationship reads after once a withdrawal ran.
 type withdrawServer struct {
 	before, after, profile string
-	post                   func(*http.Request) (*http.Response, error)
-	writes                 atomic.Int32
+	dialog, post           func(*http.Request) (*http.Response, error)
+	dialogs, writes        atomic.Int32
 	mu                     sync.Mutex
 	requests               []*http.Request
 	bodies                 [][]byte
@@ -62,6 +65,9 @@ func newWithdrawServer(t *testing.T) *withdrawServer {
 		before:  withdrawFixture(t, "withdraw_relationship_pending.json"),
 		after:   withdrawFixture(t, "withdraw_relationship_available.json"),
 		profile: withdrawFixture(t, "withdraw_profile.json"),
+		dialog: func(req *http.Request) (*http.Response, error) {
+			return rscResponse(req, 200, "0:{}\n"), nil
+		},
 		post: func(req *http.Request) (*http.Response, error) {
 			return rscResponse(req, 200, withdrawFixture(t, "withdraw_invitation_success.rsc")), nil
 		},
@@ -76,6 +82,10 @@ func (s *withdrawServer) client() *Client {
 			s.mu.Lock()
 			s.requests, s.bodies = append(s.requests, req), append(s.bodies, body)
 			s.mu.Unlock()
+			if strings.HasSuffix(req.URL.Path, "/actions/navigation") {
+				s.dialogs.Add(1)
+				return s.dialog(req)
+			}
 			s.writes.Add(1)
 			return s.post(req)
 		case strings.HasSuffix(req.URL.Path, "/graphql"):
@@ -107,27 +117,66 @@ func TestWithdrawInvitationSendsCapturedRequestOnceAndReadsBackAvailable(t *test
 	if receipt.InvitationURN != withdrawInvitationURN || receipt.RecipientURN != "urn:li:fsd_profile:RECIPIENT" {
 		t.Fatalf("receipt=%+v", receipt)
 	}
-	if s.writes.Load() != 1 {
-		t.Fatalf("writes=%d", s.writes.Load())
+	if s.dialogs.Load() != 1 || s.writes.Load() != 1 || len(s.requests) != 2 {
+		t.Fatalf("dialogs=%d writes=%d", s.dialogs.Load(), s.writes.Load())
 	}
-	req := s.requests[0]
-	if req.URL.Host != "www.linkedin.com" || req.URL.Path != "/flagship-web/rsc-action/actions/server-request" ||
-		req.URL.Query().Get("sduiid") != "com.linkedin.sdui.requests.mynetwork.addaWithdrawInvitation" {
-		t.Fatalf("url=%s", req.URL)
+	const screen = "com.linkedin.sdui.flagshipnav.mynetwork.invitations.WithdrawConfirmationDialog"
+	for i, want := range []struct {
+		path, page, instance, fixture string
+		query                         map[string]string
+	}{
+		{"/flagship-web/rsc-action/actions/navigation", "d_flagship3_people_sent_invitations", "", "withdraw_dialog_request.json", map[string]string{"screenId": screen, "sduiid": screen}},
+		{"/flagship-web/rsc-action/actions/server-request", "d_flagship3_people_invitations_withdraw_friction", "undefined", "withdraw_invitation_request.json", map[string]string{"sduiid": "com.linkedin.sdui.requests.mynetwork.addaWithdrawInvitation"}},
+	} {
+		req := s.requests[i]
+		if req.URL.Host != "www.linkedin.com" || req.URL.Path != want.path {
+			t.Fatalf("url=%s", req.URL)
+		}
+		for name, value := range want.query {
+			if req.URL.Query().Get(name) != value {
+				t.Fatalf("query %s=%q", name, req.URL.Query().Get(name))
+			}
+		}
+		tracking := req.Header.Get("x-li-page-instance-tracking-id")
+		if raw, err := base64.StdEncoding.DecodeString(tracking); err != nil || len(raw) != 16 {
+			t.Fatalf("tracking id %q", tracking)
+		}
+		for name, value := range map[string]string{
+			"Accept": "*/*", "Content-Type": "application/json", "Csrf-Token": "fixture", "Origin": "https://www.linkedin.com",
+			"Referer": "https://www.linkedin.com/mynetwork/invitation-manager/sent/", "x-li-rsc-stream": "true",
+			"x-li-sdui-synced-flags": `{"messengerNile":false}`, "x-li-anchor-page-key": want.page,
+			"x-li-page-instance": "urn:li:page:" + want.page + ";" + tracking, "x-li-application-version": "0.2.9088",
+		} {
+			if got := req.Header.Get(name); got != value {
+				t.Errorf("%s: %s=%q want %q", want.path, name, got, value)
+			}
+		}
+		if got := req.Header.Get("x-li-application-instance"); got == "" || want.instance != "" && got != want.instance {
+			t.Errorf("%s: application instance %q", want.path, got)
+		}
+		// Voyager's headers are what LinkedIn's SDUI endpoint was sent when it answered 500.
+		for _, name := range []string{"x-restli-protocol-version", "x-li-pem-metadata", "x-li-lang", "Idempotency-Key", "X-Idempotency-Key"} {
+			if got := req.Header.Get(name); got != "" {
+				t.Errorf("%s: sent %s=%q", want.path, name, got)
+			}
+		}
+		generated := regexp.MustCompile(`[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}`)
+		var got, wanted any
+		if err := json.Unmarshal(generated.ReplaceAll(s.bodies[i], []byte("UUID")), &got); err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal([]byte(withdrawFixture(t, want.fixture)), &wanted); err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(got, wanted) {
+			t.Errorf("%s: body differs from the capture:\n%s", want.path, s.bodies[i])
+		}
 	}
-	if req.Header.Get("Csrf-Token") != "fixture" || !strings.HasPrefix(req.Header.Get("Content-Type"), "application/json") ||
-		req.Header.Get("Idempotency-Key") != "" || req.Header.Get("X-Idempotency-Key") != "" {
-		t.Fatalf("headers=%v", req.Header)
+	if !strings.Contains(s.requests[0].Header.Get("x-li-layout-tree"), "InvitationManagerSent#0") || s.requests[1].Header.Get("x-li-layout-tree") != "" {
+		t.Error("layout tree belongs to the dialog request only")
 	}
-	var got, want any
-	if err := json.Unmarshal(s.bodies[0], &got); err != nil {
-		t.Fatal(err)
-	}
-	if err := json.Unmarshal([]byte(withdrawFixture(t, "withdraw_invitation_request.json")), &want); err != nil {
-		t.Fatal(err)
-	}
-	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("request body differs from the capture:\n%s", s.bodies[0])
+	if raw, err := base64.StdEncoding.DecodeString(s.requests[1].URL.Query().Get("parentSpanId")); err != nil || len(raw) != 8 {
+		t.Errorf("parentSpanId %q", s.requests[1].URL.Query().Get("parentSpanId"))
 	}
 	after, err := c.GetMemberRelationship(context.Background(), "urn:li:fsd_profile:RECIPIENT")
 	if err != nil || after.InvitationState != "available" {
@@ -193,7 +242,7 @@ func TestWithdrawInvitationRefusesBeforeAnyWrite(t *testing.T) {
 				tc.params(&p)
 			}
 			receipt, err := c.WithdrawConnectionInvitation(context.Background(), p)
-			if !errors.Is(err, tc.want) || receipt != nil || s.writes.Load() != 0 {
+			if !errors.Is(err, tc.want) || receipt != nil || s.writes.Load() != 0 || s.dialogs.Load() != 0 {
 				t.Fatalf("writes=%d receipt=%+v err=%v", s.writes.Load(), receipt, err)
 			}
 			if IsWriteUnknown(err) {
@@ -221,7 +270,7 @@ func TestWithdrawInvitationOutcomesSendOnePostAndNeverRetry(t *testing.T) {
 			return rscResponse(req, 200, success(t)), nil
 		}},
 		{name: "plain JSON success", post: func(t *testing.T, req *http.Request) (*http.Response, error) {
-			return response(req, 200, strings.TrimPrefix(strings.SplitN(success(t), "\n", 2)[0], "0:")), nil
+			return response(req, 200, strings.TrimPrefix(strings.SplitN(success(t), "\n", 2)[1], "0:")), nil
 		}},
 		{name: "listed errors", post: func(t *testing.T, req *http.Request) (*http.Response, error) {
 			return rscResponse(req, 200, withdrawFixture(t, "withdraw_invitation_refused.rsc")), nil
@@ -250,15 +299,15 @@ func TestWithdrawInvitationOutcomesSendOnePostAndNeverRetry(t *testing.T) {
 		{name: "empty answer", post: func(t *testing.T, req *http.Request) (*http.Response, error) {
 			return rscResponse(req, 200, ""), nil
 		}, want: ErrWriteUnknown, reason: "withdrawal_receipt"},
-		{name: "no success toast", post: func(t *testing.T, req *http.Request) (*http.Response, error) {
+		{name: "no toast", post: func(t *testing.T, req *http.Request) (*http.Response, error) {
 			return rscResponse(req, 200, `0:{"response":{"$type":"proto.sdui.responses.ServerRequestResponse","errors":[]}}`), nil
-		}, want: ErrWriteUnknown, reason: "withdrawal_receipt"},
+		}},
 		{name: "errors missing", post: func(t *testing.T, req *http.Request) (*http.Response, error) {
 			return rscResponse(req, 200, strings.Replace(success(t), `"errors":[],`, "", 1)), nil
 		}, want: ErrWriteUnknown, reason: "withdrawal_receipt"},
 		{name: "two responses", post: func(t *testing.T, req *http.Request) (*http.Response, error) {
-			first := strings.SplitN(success(t), "\n", 2)[0]
-			return rscResponse(req, 200, first+"\n"+strings.Replace(first, "0:", "1:", 1)), nil
+			row := strings.SplitN(success(t), "\n", 2)[1]
+			return rscResponse(req, 200, row+strings.Replace(row, "0:", "2:", 1)), nil
 		}, want: ErrWriteUnknown, reason: "withdrawal_receipt"},
 		{name: "HTML", post: func(t *testing.T, req *http.Request) (*http.Response, error) {
 			r := response(req, 200, `<html>sign in</html>`)
@@ -285,8 +334,8 @@ func TestWithdrawInvitationOutcomesSendOnePostAndNeverRetry(t *testing.T) {
 				defer cancel()
 			}
 			receipt, err := c.WithdrawConnectionInvitation(ctx, withdrawParams())
-			if s.writes.Load() != 1 {
-				t.Fatalf("writes=%d err=%v", s.writes.Load(), err)
+			if s.dialogs.Load() != 1 || s.writes.Load() != 1 {
+				t.Fatalf("dialogs=%d writes=%d err=%v", s.dialogs.Load(), s.writes.Load(), err)
 			}
 			if tc.want == nil {
 				if err != nil || receipt == nil || receipt.InvitationURN != withdrawInvitationURN {
@@ -300,10 +349,75 @@ func TestWithdrawInvitationOutcomesSendOnePostAndNeverRetry(t *testing.T) {
 			if tc.want == ErrWriteRejected && IsWriteUnknown(err) {
 				t.Fatalf("refusal reported as unknown: %v", err)
 			}
+			if errors.Is(err, ErrWithdrawalNotStarted) {
+				t.Fatalf("a sent withdrawal reported as not started: %v", err)
+			}
 			if got := WriteUnknownReason(err); got != tc.reason {
 				t.Fatalf("reason=%q want %q", got, tc.reason)
 			}
 		})
+	}
+}
+
+// A dialog that fails sends no withdrawal, is never retried, and is never
+// reported as an unknown write; a definite cause and the status are kept.
+func TestWithdrawInvitationFailedDialogSendsNoWithdrawal(t *testing.T) {
+	for name, tc := range map[string]struct {
+		dialog func(*http.Request) (*http.Response, error)
+		status int
+		also   error
+	}{
+		"server error": {dialog: func(req *http.Request) (*http.Response, error) { return response(req, 500, `{}`), nil }, status: 500},
+		"dropped":      {dialog: func(*http.Request) (*http.Response, error) { return nil, io.ErrUnexpectedEOF }},
+		"refused":      {dialog: func(req *http.Request) (*http.Response, error) { return response(req, 403, `{}`), nil }, status: 403, also: ErrWriteRejected},
+		"session lost": {dialog: func(req *http.Request) (*http.Response, error) { return response(req, 401, `{}`), nil }, status: 401, also: ErrUnauthorized},
+		"rate limited": {dialog: func(req *http.Request) (*http.Response, error) { return response(req, 429, `{}`), nil }, status: 429, also: ErrRateLimited},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newWithdrawServer(t)
+			s.dialog = tc.dialog
+			receipt, err := s.client().WithdrawConnectionInvitation(context.Background(), withdrawParams())
+			if !errors.Is(err, ErrWithdrawalNotStarted) || IsWriteUnknown(err) || receipt != nil || s.dialogs.Load() != 1 || s.writes.Load() != 0 {
+				t.Fatalf("dialogs=%d writes=%d err=%v", s.dialogs.Load(), s.writes.Load(), err)
+			}
+			var outcome *WriteError
+			if !errors.As(err, &outcome) || outcome.StatusCode != tc.status || tc.also != nil && !errors.Is(err, tc.also) {
+				t.Fatalf("err=%#v", err)
+			}
+		})
+	}
+	// Stopped between the two requests: nothing was withdrawn either.
+	s := newWithdrawServer(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	s.dialog = func(req *http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: 200, Header: http.Header{}, Request: req, Body: cancelOnClose{strings.NewReader("0:{}"), cancel}}, nil
+	}
+	if _, err := s.client().WithdrawConnectionInvitation(ctx, withdrawParams()); !errors.Is(err, ErrWithdrawalNotStarted) || IsWriteUnknown(err) || s.writes.Load() != 0 {
+		t.Fatalf("writes=%d err=%v", s.writes.Load(), err)
+	}
+}
+
+type cancelOnClose struct {
+	io.Reader
+	cancel context.CancelFunc
+}
+
+func (b cancelOnClose) Close() error { b.cancel(); return nil }
+
+// x-li-track names the SDUI app with the offset in hours, and never invents a
+// timezone or display the host did not supply.
+func TestWithdrawTrackHeader(t *testing.T) {
+	for _, tc := range []struct {
+		profile BrowserProfile
+		want    string
+	}{
+		{BrowserProfile{}, `{"clientVersion":"0.2.9088","deviceFormFactor":"DESKTOP","mpName":"web","mpVersion":"0.2.9088","osName":"web"}`},
+		{BrowserProfile{TimezoneName: "America/Los_Angeles", TimezoneOffset: -480, DisplayDensity: 2, DisplayWidth: 3456, DisplayHeight: 2234},
+			`{"clientVersion":"0.2.9088","deviceFormFactor":"DESKTOP","displayDensity":2,"displayHeight":2234,"displayWidth":3456,"mpName":"web","mpVersion":"0.2.9088","osName":"web","timezone":"America/Los_Angeles","timezoneOffset":-8}`},
+	} {
+		if got := sduiTrack(tc.profile); got != tc.want {
+			t.Errorf("track=%s", got)
+		}
 	}
 }
 

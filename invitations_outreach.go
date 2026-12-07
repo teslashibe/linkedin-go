@@ -3,8 +3,11 @@ package linkedin
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"strings"
@@ -118,21 +121,34 @@ func invitationRecipientMatches(value map[string]any, recipient string) bool {
 	return true
 }
 
+// LinkedIn's sent-invitations page is server-driven UI (SDUI), not Voyager. The
+// values are those its own code sent in the smore-agents#803 capture of
+// 2026-12-07; Voyager's headers and the earlier body answered HTTP 500.
 const (
 	withdrawInvitationRequestID = "com.linkedin.sdui.requests.mynetwork.addaWithdrawInvitation"
 	withdrawInvitationScreenID  = "com.linkedin.sdui.flagshipnav.mynetwork.invitations.WithdrawConfirmationDialog"
 	withdrawInvitationURL       = baseURL + "/flagship-web/rsc-action/actions/server-request?sduiid=" + withdrawInvitationRequestID
+	withdrawDialogURL           = baseURL + "/flagship-web/rsc-action/actions/navigation?screenId=" + withdrawInvitationScreenID + "&sduiid=" + withdrawInvitationScreenID
+	sentInvitationsURL          = baseURL + "/mynetwork/invitation-manager/sent/"
+	sentInvitationsPageKey      = "d_flagship3_people_sent_invitations"
+	withdrawDialogPageKey       = "d_flagship3_people_invitations_withdraw_friction"
+	sduiApplicationVersion      = "0.2.9088"
+	sduiRequestedArguments      = "proto.sdui.actions.requests.RequestedArguments"
+	sduiRequestMetadata         = "proto.sdui.common.RequestMetadata"
 	sduiServerRequestResponse   = "proto.sdui.responses.ServerRequestResponse"
-	sduiToastSuccess            = "ToastPresetCategory_SUCCESS"
+	sduiShowToast               = "proto.sdui.actions.core.ShowToast"
 	sduiToastError              = "ToastPresetCategory_ERROR"
+	// The browser also names an opaque per-page layout hash last; it is left out.
+	sentInvitationsLayoutTree = `["com.linkedin.sdui.flagshipnav.mynetwork.invitations.InvitationSentWithType#0","com.linkedin.sdui.flagshipnav.mynetwork.invitations.InvitationManagerSent#0","com.linkedin.sdui.flagshipnav.mynetwork.invitations.InvitationManager#0","com.linkedin.sdui.flagshipnav.home.Home#0"]`
 )
 
 // WithdrawConnectionInvitation withdraws one pending invitation the session's
 // sender sent. Before any write it proves the sender, the invitation URN's form,
 // that the named invitation is the member's pending one, and the recipient's
-// profile. It then sends exactly one POST and never retries: an unproven
-// outcome returns ErrWriteUnknown, and the caller must read the relationship
-// before any repeat.
+// profile. It then opens the confirmation dialog, as the page does, which only
+// renders it, and sends exactly one withdrawal. Neither is ever retried. An
+// unproven withdrawal returns ErrWriteUnknown, and the caller must read the
+// relationship before any repeat; ErrWithdrawalNotStarted means none was sent.
 func (c *Client) WithdrawConnectionInvitation(ctx context.Context, p WithdrawInvitationParams) (*WithdrawInvitationReceipt, error) {
 	invitationID, ok := withdrawInvitationID(p.InvitationURN)
 	if !ok {
@@ -167,9 +183,23 @@ func (c *Client) WithdrawConnectionInvitation(ctx context.Context, p WithdrawInv
 	if observed, err := CanonicalMemberURN(profile.URN); err != nil || observed != recipient || !strings.EqualFold(profile.PublicID, slug) {
 		return nil, ErrRecipientIdentityMismatch
 	}
-	payload := withdrawInvitationPayload(invitationID, recipient, profile)
-	body, _, err := c.makeGuardedWriteRequest(ctx, withdrawInvitationURL, payload, nil)
+	_, _, err = c.makeWriteRequestAs(ctx, withdrawDialogURL, withdrawDialogPayload(invitationID, recipient, profile), nil, func(headers map[string]string) {
+		c.applySDUIHeaders(headers, sentInvitationsPageKey, randomBase64(16))
+		headers["x-li-layout-tree"] = sentInvitationsLayoutTree
+	})
 	if err != nil {
+		return nil, withdrawalNotStarted(err)
+	}
+	requestURL := withdrawInvitationURL + "&parentSpanId=" + url.QueryEscape(randomBase64(8))
+	body, _, err := c.makeWriteRequestAs(ctx, requestURL, withdrawInvitationPayload(invitationID, recipient, profile), nil, func(headers map[string]string) {
+		// The page sends the literal text "undefined" here.
+		c.applySDUIHeaders(headers, withdrawDialogPageKey, "undefined")
+	})
+	if err != nil {
+		var dispatched *WriteError
+		if !errors.As(err, &dispatched) {
+			return nil, withdrawalNotStarted(err)
+		}
 		return nil, err
 	}
 	if err := withdrawalOutcome(body); err != nil {
@@ -235,17 +265,117 @@ func (c *Client) pendingInvitation(ctx context.Context, recipient, viewer string
 	return root.Data.Union.NoConnection.InvitationUnion.Ref, nil
 }
 
-// withdrawInvitationPayload is the body LinkedIn's sent-invitations page posts
-// to its server-request action, as captured in smore-agents#799.
+// withdrawalNotStarted reports err as a withdrawal that was never sent. It keeps
+// a definite cause, such as a lost session or a rate limit, and the response
+// facts, but never ErrWriteUnknown: an unproven dialog withdrew nothing.
+func withdrawalNotStarted(err error) error {
+	var outcome *WriteError
+	if !errors.As(err, &outcome) {
+		return errors.Join(ErrWithdrawalNotStarted, err)
+	}
+	cause := ErrWithdrawalNotStarted
+	if !errors.Is(outcome.Cause, ErrWriteUnknown) {
+		cause = errors.Join(ErrWithdrawalNotStarted, outcome.Cause)
+	}
+	return &WriteError{StatusCode: outcome.StatusCode, RetryAfter: outcome.RetryAfter, Cause: cause, Observation: outcome.Observation}
+}
+
+// applySDUIHeaders sets the headers the sent-invitations page sends, and none
+// of Voyager's. The session, browser hints and language stay the client's own.
+func (c *Client) applySDUIHeaders(headers map[string]string, pageKey, applicationInstance string) {
+	bp := c.browser
+	tracking := randomBase64(16)
+	headers["User-Agent"] = bp.UserAgent
+	headers["Accept"] = "*/*"
+	if bp.AcceptLanguage != "" {
+		headers["Accept-Language"] = bp.AcceptLanguage
+	}
+	headers["Accept-Encoding"] = "gzip"
+	headers["Content-Type"] = "application/json"
+	headers["Origin"] = baseURL
+	headers["Referer"] = sentInvitationsURL
+	headers["csrf-token"] = c.sessionCSRF()
+	headers["sec-ch-ua"] = bp.SecChUA
+	headers["sec-ch-ua-mobile"] = bp.SecChUAMobile
+	headers["sec-ch-ua-platform"] = bp.SecChUAPlatform
+	headers["sec-fetch-dest"] = "empty"
+	headers["sec-fetch-mode"] = "cors"
+	headers["sec-fetch-site"] = "same-origin"
+	headers["x-li-rsc-stream"] = "true"
+	headers["x-li-sdui-synced-flags"] = `{"messengerNile":false}`
+	headers["x-li-anchor-page-key"] = pageKey
+	headers["x-li-page-instance"] = "urn:li:page:" + pageKey + ";" + tracking
+	headers["x-li-page-instance-tracking-id"] = tracking
+	headers["x-li-application-instance"] = applicationInstance
+	headers["x-li-application-version"] = sduiApplicationVersion
+	headers["x-li-track"] = sduiTrack(bp)
+}
+
+// sduiTrack is the page's x-li-track. Unlike Voyager's, it names the SDUI app
+// and counts the timezone offset in hours. The timezone and display are sent
+// only when the host supplied them, never invented.
+func sduiTrack(bp BrowserProfile) string {
+	track := map[string]any{"clientVersion": sduiApplicationVersion, "mpVersion": sduiApplicationVersion, "osName": "web", "deviceFormFactor": "DESKTOP", "mpName": "web"}
+	if bp.TimezoneName != "" {
+		track["timezone"], track["timezoneOffset"] = bp.TimezoneName, float64(bp.TimezoneOffset)/60
+	}
+	if bp.DisplayDensity > 0 && bp.DisplayWidth > 0 && bp.DisplayHeight > 0 {
+		track["displayDensity"], track["displayWidth"], track["displayHeight"] = bp.DisplayDensity, bp.DisplayWidth, bp.DisplayHeight
+	}
+	value, _ := json.Marshal(track)
+	return string(value)
+}
+
+func randomBytes(n int) []byte {
+	b := make([]byte, n)
+	_, _ = rand.Read(b) // crypto/rand.Read never fails
+	return b
+}
+
+func randomBase64(n int) string { return base64.StdEncoding.EncodeToString(randomBytes(n)) }
+
+// randomUUID is a version 4 UUID, as the page names its components and toasts.
+func randomUUID() string {
+	b := randomBytes(16)
+	b[6], b[8] = b[6]&0x0f|0x40, b[8]&0x3f|0x80
+	return fmt.Sprintf("%x-%x-%x-%x-%x", b[:4], b[4:6], b[6:8], b[8:10], b[10:])
+}
+
+// withdrawDialogPayload opens the page's confirmation dialog for the invitation.
+func withdrawDialogPayload(invitationID, recipient string, profile *Profile) []byte {
+	payload, _ := json.Marshal(map[string]any{
+		"clientArguments": map[string]any{
+			"$type":              sduiRequestedArguments,
+			"requestedStateKeys": []any{},
+			"payload": map[string]any{
+				"profileUrn":         strings.TrimPrefix(recipient, "urn:li:fsd_profile:"),
+				"queryName":          "ProfileMemberRelationshipRefreshById",
+				"trackingActionType": "INVITATION_MANAGER_WITHDRAW",
+				"invitationType":     1,
+				"inviterActionType":  2,
+				"inviteeVanityName":  profile.PublicID,
+				"firstName":          profile.FirstName,
+				"lastName":           profile.LastName,
+				"cardRef":            map[string]any{"key": "auto-component-" + randomUUID()},
+				"invitationUrn":      map[string]any{"invitationId": invitationID},
+			},
+			"requestMetadata":  map[string]any{"$type": sduiRequestMetadata},
+			"states":           []any{},
+			"screenId":         withdrawInvitationScreenID,
+			"knownTemplateIds": []any{},
+		},
+		"isModal": true,
+	})
+	return payload
+}
+
+// withdrawInvitationPayload is the withdrawal the dialog's button posts.
 func withdrawInvitationPayload(invitationID, recipient string, profile *Profile) []byte {
 	stateKey := func(namespace, id string) map[string]any {
-		return map[string]any{
-			"$type": "proto.sdui.StateKey", "value": "", "namespace": namespace, "isEncrypted": false,
-			"key": map[string]any{"$type": "proto.sdui.Key", "value": map[string]any{"$case": "id", "id": id}},
-		}
+		return map[string]any{"key": map[string]any{"value": map[string]any{"$case": "id", "id": id}}, "namespace": namespace}
 	}
 	arguments := map[string]any{
-		"$type": "proto.sdui.actions.requests.RequestedArguments",
+		"$type": sduiRequestedArguments,
 		"requestedStateKeys": []any{
 			stateKey("", "guidedFlowNumSentInvites"),
 			stateKey("guidedFlowUrlAndPictureListNameSpace", "guidedFlowUrlAndPictureList"),
@@ -262,25 +392,35 @@ func withdrawInvitationPayload(invitationID, recipient string, profile *Profile)
 			"invitationType":              "GenericInvitationType_CONNECTION",
 			"invitationUrn":               map[string]any{"invitationId": invitationID},
 		},
-		"requestMetadata": map[string]any{"$type": "proto.sdui.common.RequestMetadata"},
+		"requestMetadata": map[string]any{"$type": sduiRequestMetadata},
 	}
+	// The toast the page would show on a failure is part of the request.
+	failureText, _ := json.Marshal([]string{"Sorry, unable to withdraw invitation to " + profile.FirstName + ". Please try again."})
+	failure := map[string]any{"actions": []any{map[string]any{
+		"$type": sduiShowToast,
+		"value": map[string]any{
+			"duration": "ToastDuration_UNKNOWN",
+			"key":      randomUUID(),
+			"presetToast": map[string]any{
+				"category": sduiToastError,
+				"text":     map[string]any{"_payload": map[string]any{"status": "resolved_model", "value": string(failureText), "reason": map[string]any{}}},
+			},
+		},
+	}}}
 	payload, _ := json.Marshal(map[string]any{
 		"requestId":          withdrawInvitationRequestID,
-		"serverRequest":      map[string]any{"requestId": withdrawInvitationRequestID, "requestedArguments": arguments},
-		"requestedArguments": arguments,
+		"serverRequest":      map[string]any{"requestId": withdrawInvitationRequestID, "requestedArguments": arguments, "onClientRequestFailureAction": failure},
 		"states":             []any{},
+		"requestedArguments": arguments,
 		"screenId":           withdrawInvitationScreenID,
 		"knownTemplateIds":   []any{},
-		"isApfcEnabled":      false,
-		"isStreaming":        false,
-		"rumPageKey":         "",
 	})
 	return payload
 }
 
 // withdrawalOutcome reads the RSC stream's one ServerRequestResponse. An empty
-// errors list with a success toast is a withdrawal; listed errors or an error
-// toast are a refusal; anything else is unknown.
+// errors list is a withdrawal; listed errors, or an error toast among the
+// answer's own actions, are a refusal; anything else is unknown.
 func withdrawalOutcome(body []byte) error {
 	var responses []map[string]any
 	for _, line := range bytes.Split(body, []byte("\n")) {
@@ -301,12 +441,10 @@ func withdrawalOutcome(body []byte) error {
 	}
 	response := responses[0]
 	listed, isList := response["errors"].([]any)
-	toasts := map[string]bool{}
-	collectToastCategories(response["completionAction"], toasts)
-	if (isList && len(listed) > 0) || toasts[sduiToastError] {
+	if (isList && len(listed) > 0) || showsErrorToast(response["completionAction"]) {
 		return &WriteError{StatusCode: http.StatusOK, Cause: ErrWriteRejected}
 	}
-	if !isList || !toasts[sduiToastSuccess] {
+	if !isList {
 		return unknownReceiptReason(writeUnknownWithdrawalReceipt)
 	}
 	return nil
@@ -324,20 +462,18 @@ func rscRowID(id []byte) bool {
 	return true
 }
 
-func collectToastCategories(value any, into map[string]bool) {
-	switch node := value.(type) {
-	case map[string]any:
-		if toast, ok := node["presetToast"].(map[string]any); ok {
-			if category, ok := toast["category"].(string); ok {
-				into[category] = true
-			}
-		}
-		for _, child := range node {
-			collectToastCategories(child, into)
-		}
-	case []any:
-		for _, child := range node {
-			collectToastCategories(child, into)
+// showsErrorToast reads only the answer's own actions. A success also replaces a
+// whole page component, whose buttons carry error toasts for their own failures.
+func showsErrorToast(completion any) bool {
+	action, _ := completion.(map[string]any)
+	actions, _ := action["actions"].([]any)
+	for _, raw := range actions {
+		step, _ := raw.(map[string]any)
+		value, _ := step["value"].(map[string]any)
+		toast, _ := value["presetToast"].(map[string]any)
+		if step["$type"] == sduiShowToast && toast["category"] == sduiToastError {
+			return true
 		}
 	}
+	return false
 }
