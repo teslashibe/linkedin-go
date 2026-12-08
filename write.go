@@ -123,7 +123,7 @@ func (c *Client) makeWriteRequestAs(ctx context.Context, requestURL string, payl
 		}
 	}
 	if err != nil {
-		return nil, nil, &WriteError{StatusCode: resp.StatusCode, Cause: ErrWriteUnknown, Observation: observation, unknownReason: writeUnknownResponseBody, shape: shape}
+		return nil, nil, &WriteError{StatusCode: resp.StatusCode, Cause: ErrWriteUnknown, Observation: observation, unknownReason: writeUnknownResponseBody, Answer: shape}
 	}
 	if resp.StatusCode == http.StatusOK || resp.StatusCode == http.StatusCreated {
 		if strings.Contains(strings.ToLower(resp.Header.Get("Content-Type")), "text/html") || detectRestrictionInBody(body) != nil {
@@ -155,7 +155,7 @@ func (c *Client) makeWriteRequestAs(ctx context.Context, requestURL string, payl
 		observation.ProviderCode = providerCode(body)
 	}
 	c.storeResponse(observation)
-	return nil, nil, &WriteError{StatusCode: resp.StatusCode, RetryAfter: wait, Cause: cause, Observation: observation, unknownReason: writeUnknownResponseStatus, shape: shape}
+	return nil, nil, &WriteError{StatusCode: resp.StatusCode, RetryAfter: wait, Cause: cause, Observation: observation, unknownReason: writeUnknownResponseStatus, Answer: shape}
 }
 
 // writeBodyShape measures a failed answer without keeping any of it.

@@ -56,8 +56,8 @@ type WriteBodyShape struct {
 // write got one.
 func WriteBodyShapeOf(err error) (WriteBodyShape, bool) {
 	var outcome *WriteError
-	if errors.As(err, &outcome) && outcome.shape != nil {
-		return *outcome.shape, true
+	if errors.As(err, &outcome) && outcome.Answer != nil {
+		return *outcome.Answer, true
 	}
 	return WriteBodyShape{}, false
 }
@@ -156,7 +156,8 @@ type WriteError struct {
 	Observation   ResponseObservation
 	unknownReason string
 	unknownDetail string
-	shape         *WriteBodyShape
+	// Answer is the shape of a failed write's answer, when it got one.
+	Answer *WriteBodyShape
 }
 
 func (e *WriteError) Error() string { return fmt.Sprintf("%v (HTTP %d)", e.Cause, e.StatusCode) }
