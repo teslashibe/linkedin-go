@@ -31,6 +31,35 @@ type Member struct {
 	ProfileURL       string `json:"profileUrl"`
 	ConnectionDegree int    `json:"connectionDegree"`
 	InvitationState  string `json:"invitationState"`
+	// InvitationEvidence says, as a fixed reason, why InvitationState is
+	// "unknown"; empty otherwise. Never provider text, a name or an id.
+	InvitationEvidence string `json:"invitationEvidence,omitempty"`
+}
+
+// WriteBodyShape describes a failed write's answer by its shape only: format,
+// size and counts, never provider text, names, ids or URLs.
+type WriteBodyShape struct {
+	// Format is empty, html, json, rsc (a server components stream) or other.
+	Format    string `json:"format"`
+	Bytes     int    `json:"bytes"`
+	Truncated bool   `json:"truncated,omitempty"`
+	// RSCRows and RSCErrorRows count a stream's rows and its error rows.
+	RSCRows      int `json:"rsc_rows,omitempty"`
+	RSCErrorRows int `json:"rsc_error_rows,omitempty"`
+	// SDUIResponses and SDUIErrors count server-request answers and the
+	// entries of their errors lists.
+	SDUIResponses int `json:"sdui_responses,omitempty"`
+	SDUIErrors    int `json:"sdui_errors,omitempty"`
+}
+
+// WriteBodyShapeOf returns the shape of a failed write's answer, when the
+// write got one.
+func WriteBodyShapeOf(err error) (WriteBodyShape, bool) {
+	var outcome *WriteError
+	if errors.As(err, &outcome) && outcome.Answer != nil {
+		return *outcome.Answer, true
+	}
+	return WriteBodyShape{}, false
 }
 
 type CommentTarget struct {
@@ -127,6 +156,8 @@ type WriteError struct {
 	Observation   ResponseObservation
 	unknownReason string
 	unknownDetail string
+	// Answer is the shape of a failed write's answer, when it got one.
+	Answer *WriteBodyShape
 }
 
 func (e *WriteError) Error() string { return fmt.Sprintf("%v (HTTP %d)", e.Cause, e.StatusCode) }

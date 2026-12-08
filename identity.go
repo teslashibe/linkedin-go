@@ -287,6 +287,9 @@ func (c *Client) ResolveMember(ctx context.Context, identifier string) (*Member,
 		member.ConnectionDegree = 3
 	}
 	// Legacy networkinfo supplies no proven invitation-note eligibility.
+	if member.InvitationState == "unknown" {
+		member.InvitationEvidence = "legacy_networkinfo"
+	}
 	return member, nil
 }
 
@@ -298,16 +301,22 @@ func parseRelationship(body []byte, wanted string, member *Member, viewer string
 	if hasIdentityErrorEnvelope(root) {
 		return ErrParseFailed
 	}
+	// unknown leaves the state unknown and says which evidence was missing, as
+	// a fixed reason: never LinkedIn's text, a name or an id.
+	unknown := func(reason string) error {
+		member.InvitationEvidence = reason
+		return nil
+	}
 	data, _ := root["data"].(map[string]any)
 	if data == nil || hasIdentityErrorEnvelope(data) {
-		return nil
+		return unknown("no_relationship_data")
 	}
 	if observed := firstString(data, "entityUrn"); observed != "" && observed != wanted {
 		return ErrIdentityUnavailable
 	}
 	union, _ := data["memberRelationshipUnion"].(map[string]any)
 	if union == nil {
-		return nil
+		return unknown("no_relationship_union")
 	}
 	if hasIdentityErrorEnvelope(union) {
 		return ErrParseFailed
@@ -325,7 +334,7 @@ func parseRelationship(body []byte, wanted string, member *Member, viewer string
 				return ErrRecipientIdentityMismatch
 			}
 			if viewer == "" {
-				return nil
+				return unknown("no_verified_sender")
 			}
 			viewerID := strings.TrimPrefix(viewer, "urn:li:fsd_profile:")
 			if viewerID == recipientID || !((parts[0] == viewerID && parts[1] == recipientID) || (parts[1] == viewerID && parts[0] == recipientID)) {
@@ -333,7 +342,7 @@ func parseRelationship(body []byte, wanted string, member *Member, viewer string
 			}
 		}
 		if !uniqueIncludedReference(root, connection) {
-			return nil
+			return unknown("connection_not_included")
 		}
 		entries, _ := root["included"].([]any)
 		associated := false
@@ -347,7 +356,7 @@ func parseRelationship(body []byte, wanted string, member *Member, viewer string
 			}
 			observed, err := connectedMemberURN(obj)
 			if err != nil {
-				return nil
+				return unknown("connection_member_unknown")
 			}
 			if observed != member.URN {
 				return ErrRecipientIdentityMismatch
@@ -355,14 +364,14 @@ func parseRelationship(body []byte, wanted string, member *Member, viewer string
 			associated = true
 		}
 		if !associated {
-			return nil
+			return unknown("connection_not_included")
 		}
 		member.ConnectionDegree = 1
 		member.InvitationState = "connected"
 		return nil
 	}
 	if !hasNoConnection {
-		return nil
+		return unknown("no_connection_union")
 	}
 	if hasIdentityErrorEnvelope(noConnection) {
 		return ErrParseFailed
@@ -391,12 +400,17 @@ func parseRelationship(body []byte, wanted string, member *Member, viewer string
 		}
 		entries, _ := root["included"].([]any)
 		if !uniqueIncludedReference(root, ref) {
-			return nil
+			return unknown("invitation_not_included")
 		}
 		for _, entry := range entries {
 			obj, _ := entry.(map[string]any)
-			if firstString(obj, "entityUrn") == ref && firstString(obj, "invitationState") == "PENDING" {
+			if firstString(obj, "entityUrn") != ref {
+				continue
+			}
+			if state := firstString(obj, "invitationState"); state == "PENDING" {
 				member.InvitationState = "pending"
+			} else {
+				return unknown(invitationStateEvidence(state))
 			}
 		}
 		return nil
@@ -404,10 +418,29 @@ func parseRelationship(body []byte, wanted string, member *Member, viewer string
 	// The exact relationship resource can prove no connection/invitation without
 	// supplying memberDistance. Distance remains independent DM evidence; an
 	// explicit DISTANCE_1/noConnection contradiction was rejected above.
-	if noInvitation && firstString(data, "entityUrn") == wanted {
+	switch {
+	case noInvitation && firstString(data, "entityUrn") == wanted:
 		member.InvitationState = "available"
+	case noInvitation:
+		return unknown("no_invitation_unbound")
+	case invitation == nil:
+		return unknown("no_invitation_union")
+	default:
+		return unknown("no_invitation_proof")
 	}
 	return nil
+}
+
+// invitationStateEvidence names a non-pending invitation state from a fixed
+// list. Anything else is "other", so no provider text can pass through.
+func invitationStateEvidence(state string) string {
+	switch state {
+	case "":
+		return "invitation_state_missing"
+	case "ACCEPTED", "IGNORED", "WITHDRAWN", "DELETED", "EXPIRED", "DECLINED", "SENT":
+		return "invitation_state_" + strings.ToLower(state)
+	}
+	return "invitation_state_other"
 }
 
 func validConnectionURN(raw string) bool {

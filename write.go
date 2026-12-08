@@ -3,6 +3,7 @@ package linkedin
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"strings"
@@ -103,14 +104,26 @@ func (c *Client) makeWriteRequestAs(ctx context.Context, requestURL string, payl
 	c.absorbSetCookies(resp)
 	observation := c.observeResponse(http.MethodPost, resp)
 	var body []byte
-	if resp.StatusCode == http.StatusTooManyRequests {
+	failed := resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusCreated
+	if failed {
+		// A failed write's answer is read bounded, and kept only as its shape.
 		body, err = readResponseBodyLimit(resp, rejectionBodyLimit+1)
-		observation.Diagnostics = rejectionDiagnostics(body, resp.Header.Get("Content-Type"), requestURL, time.Since(started), err)
+		if resp.StatusCode == http.StatusTooManyRequests {
+			observation.Diagnostics = rejectionDiagnostics(body, resp.Header.Get("Content-Type"), requestURL, time.Since(started), err)
+		}
 	} else {
 		body, err = readResponseBody(resp)
 	}
+	var shape *WriteBodyShape
+	if failed {
+		value := writeBodyShape(body, err)
+		shape = &value
+		if len(body) > rejectionBodyLimit {
+			body = body[:rejectionBodyLimit]
+		}
+	}
 	if err != nil {
-		return nil, nil, &WriteError{StatusCode: resp.StatusCode, Cause: ErrWriteUnknown, Observation: observation, unknownReason: writeUnknownResponseBody}
+		return nil, nil, &WriteError{StatusCode: resp.StatusCode, Cause: ErrWriteUnknown, Observation: observation, unknownReason: writeUnknownResponseBody, Answer: shape}
 	}
 	if resp.StatusCode == http.StatusOK || resp.StatusCode == http.StatusCreated {
 		if strings.Contains(strings.ToLower(resp.Header.Get("Content-Type")), "text/html") || detectRestrictionInBody(body) != nil {
@@ -142,7 +155,63 @@ func (c *Client) makeWriteRequestAs(ctx context.Context, requestURL string, payl
 		observation.ProviderCode = providerCode(body)
 	}
 	c.storeResponse(observation)
-	return nil, nil, &WriteError{StatusCode: resp.StatusCode, RetryAfter: wait, Cause: cause, Observation: observation, unknownReason: writeUnknownResponseStatus}
+	return nil, nil, &WriteError{StatusCode: resp.StatusCode, RetryAfter: wait, Cause: cause, Observation: observation, unknownReason: writeUnknownResponseStatus, Answer: shape}
+}
+
+// writeBodyShape measures a failed answer without keeping any of it.
+func writeBodyShape(body []byte, readErr error) WriteBodyShape {
+	const most = 1000
+	shape := WriteBodyShape{Bytes: min(len(body), rejectionBodyLimit+1), Truncated: len(body) > rejectionBodyLimit}
+	if shape.Truncated {
+		body = body[:rejectionBodyLimit]
+	}
+	trimmed := bytes.TrimSpace(body)
+	responses := func(value any) {
+		row, _ := value.(map[string]any)
+		response, _ := row["response"].(map[string]any)
+		if response == nil {
+			response = row
+		}
+		if response["$type"] != "proto.sdui.responses.ServerRequestResponse" {
+			return
+		}
+		shape.SDUIResponses = min(shape.SDUIResponses+1, most)
+		if listed, ok := response["errors"].([]any); ok {
+			shape.SDUIErrors = min(shape.SDUIErrors+len(listed), most)
+		}
+	}
+	switch {
+	case len(trimmed) == 0:
+		shape.Format = "empty"
+	case trimmed[0] == '<':
+		shape.Format = "html"
+	case json.Valid(trimmed):
+		shape.Format = "json"
+		var value any
+		_ = json.Unmarshal(trimmed, &value)
+		responses(value)
+	default:
+		shape.Format = "other"
+		for _, line := range bytes.Split(trimmed, []byte("\n")) {
+			i := bytes.IndexByte(line, ':')
+			if i <= 0 || !rscRowID(line[:i]) {
+				continue
+			}
+			shape.Format = "rsc"
+			shape.RSCRows = min(shape.RSCRows+1, most)
+			row := line[i+1:]
+			if len(row) > 0 && row[0] == 'E' {
+				shape.RSCErrorRows = min(shape.RSCErrorRows+1, most)
+				continue
+			}
+			var value any
+			if json.Unmarshal(row, &value) == nil {
+				responses(value)
+			}
+		}
+	}
+	_ = readErr // a read that broke off is shaped by what arrived
+	return shape
 }
 
 func writeRejection(body []byte) error {
