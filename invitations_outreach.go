@@ -277,7 +277,7 @@ func withdrawalNotStarted(err error) error {
 	if !errors.Is(outcome.Cause, ErrWriteUnknown) {
 		cause = errors.Join(ErrWithdrawalNotStarted, outcome.Cause)
 	}
-	return &WriteError{StatusCode: outcome.StatusCode, RetryAfter: outcome.RetryAfter, Cause: cause, Observation: outcome.Observation}
+	return &WriteError{StatusCode: outcome.StatusCode, RetryAfter: outcome.RetryAfter, Cause: cause, Observation: outcome.Observation, shape: outcome.shape}
 }
 
 // applySDUIHeaders sets the headers the sent-invitations page sends, and none
