@@ -183,6 +183,10 @@ func (c *Client) WithdrawConnectionInvitation(ctx context.Context, p WithdrawInv
 	if observed, err := CanonicalMemberURN(profile.URN); err != nil || observed != recipient || !strings.EqualFold(profile.PublicID, slug) {
 		return nil, ErrRecipientIdentityMismatch
 	}
+	// An answer to either write never repeats a name or id of either member.
+	ctx = withAnswerKnown(ctx, profile.FirstName+" "+profile.LastName, profile.FirstName, profile.LastName, profile.PublicID,
+		me.FirstName+" "+me.LastName, me.FirstName, me.LastName, me.PublicID, invitationID, p.InvitationURN, p.RecipientProfileURL,
+		recipient, strings.TrimPrefix(recipient, "urn:li:fsd_profile:"), me.URN, strings.TrimPrefix(me.URN, "urn:li:fsd_profile:"))
 	_, _, err = c.makeWriteRequestAs(ctx, withdrawDialogURL, withdrawDialogPayload(invitationID, recipient, profile), nil, func(headers map[string]string) {
 		c.applySDUIHeaders(headers, sentInvitationsPageKey, randomBase64(16))
 		headers["x-li-layout-tree"] = sentInvitationsLayoutTree
@@ -277,7 +281,11 @@ func withdrawalNotStarted(err error) error {
 	if !errors.Is(outcome.Cause, ErrWriteUnknown) {
 		cause = errors.Join(ErrWithdrawalNotStarted, outcome.Cause)
 	}
-	return &WriteError{StatusCode: outcome.StatusCode, RetryAfter: outcome.RetryAfter, Cause: cause, Observation: outcome.Observation, Answer: outcome.Answer}
+	notStarted := &WriteError{StatusCode: outcome.StatusCode, RetryAfter: outcome.RetryAfter, Cause: cause, Observation: outcome.Observation, Answer: outcome.Answer}
+	if text, ok := WriteAnswerText(err); ok {
+		return &answeredWrite{err: notStarted, text: text}
+	}
+	return notStarted
 }
 
 // applySDUIHeaders sets the headers the sent-invitations page sends, and none
