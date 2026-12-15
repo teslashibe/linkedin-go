@@ -184,9 +184,8 @@ func (c *Client) WithdrawConnectionInvitation(ctx context.Context, p WithdrawInv
 		return nil, ErrRecipientIdentityMismatch
 	}
 	// An answer to either write never repeats a name or id of either member.
-	ctx = withAnswerKnown(ctx, profile.FirstName+" "+profile.LastName, profile.FirstName, profile.LastName, profile.PublicID,
-		me.FirstName+" "+me.LastName, me.FirstName, me.LastName, me.PublicID, invitationID, p.InvitationURN, p.RecipientProfileURL,
-		recipient, strings.TrimPrefix(recipient, "urn:li:fsd_profile:"), me.URN, strings.TrimPrefix(me.URN, "urn:li:fsd_profile:"))
+	ctx = withAnswerKnown(ctx, []answerPerson{{profile.FirstName, profile.LastName, profile.PublicID}, {me.FirstName, me.LastName, me.PublicID}},
+		invitationID, p.InvitationURN, p.RecipientProfileURL, recipient, strings.TrimPrefix(recipient, "urn:li:fsd_profile:"), me.URN, strings.TrimPrefix(me.URN, "urn:li:fsd_profile:"))
 	_, _, err = c.makeWriteRequestAs(ctx, withdrawDialogURL, withdrawDialogPayload(invitationID, recipient, profile), nil, func(headers map[string]string) {
 		c.applySDUIHeaders(headers, sentInvitationsPageKey, randomBase64(16))
 		headers["x-li-layout-tree"] = sentInvitationsLayoutTree
