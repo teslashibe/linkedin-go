@@ -282,7 +282,8 @@ type answerKnown struct{ long, short []string }
 // withAnswerKnown names, for the writes made with ctx, the people they concern
 // and their ids, and so asks for their answer text. The known values are each
 // part of a person's names and public id (split at anything not a letter or
-// digit), first and last name joined both ways round, and each public id and
+// digit), each name with its separators taken out, first and last name so
+// joined both ways round, and each public id and
 // each of whole (member ids, invitation id, profile address) whole.
 func withAnswerKnown(ctx context.Context, people []answerPerson, whole ...string) context.Context {
 	known := &answerKnown{}
@@ -309,8 +310,13 @@ func withAnswerKnown(ctx context.Context, people []answerPerson, whole ...string
 				add(part)
 			}
 		}
-		add(person.first + person.last)
-		add(person.last + person.first)
+		// Each name as one word too (Li-Na is lina, D'Arc darc), and the two
+		// joined both ways round from those.
+		first, last := strings.Join(split(person.first), ""), strings.Join(split(person.last), "")
+		add(first)
+		add(last)
+		add(first + last)
+		add(last + first)
 		add(person.publicID)
 	}
 	for _, value := range whole {
@@ -366,11 +372,11 @@ func withAnswerText(ctx context.Context, err *WriteError, body []byte) error {
 }
 
 var (
-	answerHiddenElements = regexp.MustCompile(`(?is)<(script|style|code|template|textarea)\b.*?(?:</(script|style|code|template|textarea)\s*>|$)|<!--.*?(?:-->|$)`)
-	answerQuotedTags     = regexp.MustCompile(`<(?:"[^"]*"|'[^']*'|[^'">])*>`)
-	answerTags           = regexp.MustCompile(`(?s)<[^>]*(?:>|$)`)
-	answerCodeValue      = regexp.MustCompile(`^[A-Za-z][A-Za-z_.]{0,63}$`)
-	answerWord           = regexp.MustCompile(`^[a-z]+(?:[.,:;!'][a-z]*)?$`)
+	answerHiddenElements = regexp.MustCompile(`(?is)<script\b.*?(?:</script\s*>|$)|<style\b.*?(?:</style\s*>|$)|<code\b.*?(?:</code\s*>|$)|<textarea\b.*?(?:</textarea\s*>|$)|<template\b.*</template\s*>|<template\b.*$|<!--.*?(?:-->|$)`)
+	// A tag, with > inside a quoted attribute, or cut off inside one.
+	answerTags      = regexp.MustCompile(`(?s)<(?:"[^"]*(?:"|$)|'[^']*(?:'|$)|[^'">])*(?:>|$)`)
+	answerCodeValue = regexp.MustCompile(`^[A-Za-z][A-Za-z_.]{0,63}$`)
+	answerWord      = regexp.MustCompile(`^[a-z]+(?:[.,:;!'][a-z]*)?$`)
 	// answerCapitalWords are the capitalised words an answer keeps.
 	answerCapitalWords = map[string]bool{
 		"This": true, "The": true, "Please": true, "Error": true, "Request": true, "LinkedIn": true,
@@ -404,7 +410,7 @@ func writeAnswerText(body []byte, known *answerKnown) string {
 		}
 	case trimmed[0] == '<':
 		text := answerHiddenElements.ReplaceAllString(string(trimmed), " ")
-		text = answerTags.ReplaceAllString(answerQuotedTags.ReplaceAllString(text, " "), " ")
+		text = answerTags.ReplaceAllString(text, " ")
 		text = html.UnescapeString(text)
 		parts = append(parts, answerWords(text, known))
 	case answerRSC(trimmed):

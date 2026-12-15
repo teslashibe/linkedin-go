@@ -235,18 +235,20 @@ func TestWriteAnswerTextDropsWholeWordsWithKnownValues(t *testing.T) {
 		whole      []string
 		body, want string
 	}{
-		"short name inside a word":   {al, nil, "an invalid value", "an invalid value"},
-		"short name as a word":       {al, nil, "no access for al, al's alsmith al here", "no access for _ here"},
-		"joined names and public id": {jan, nil, "to jandoe or doejan or jandoemarketing here", "to _ or _ or _ here"},
-		"slug holds the name":        {[]answerPerson{{"Jane", "Doe", "janedoemarketing"}}, nil, "no access to janedoemarketing here", "no access to _ here"},
-		"part of a two-part name":    {[]answerPerson{{"Maria Jose", "Garcia Lopez", "maria-garcia"}}, nil, "no access for maria or lopez here", "no access for _ or _ here"},
-		"email holding the name":     {[]answerPerson{{"Jolene", "Marbury", "kittenlover"}}, nil, "for kittenlovermarbury@example.test here", "for _ here"},
-		"name inside a word":         {[]answerPerson{{"Jolene", "Marbury", "jm"}}, nil, "for privatejolenemail here", "for _ here"},
-		"accents from the public id": {[]answerPerson{{"José", "Núñez", "jose-nunez"}}, nil, "for jose nunez here", "for _ here"},
-		"name across a line break":   {[]answerPerson{{"Jolene", "Marbury", "jm"}}, nil, "for jolene\nmarbury\u00a0here", "for _ here"},
-		"code with a long name":      {al, nil, `{"code":"SMITH_STATE"}`, ""},
-		"code kept":                  {al, nil, `{"code":"INVALID_STATE"}`, "code: INVALID_STATE"},
-		"code that is a short name":  {al, nil, `{"code":"AL","errorCode":"AL_SMITH"}`, ""},
+		"short name inside a word":    {al, nil, "an invalid value", "an invalid value"},
+		"short name as a word":        {al, nil, "no access for al, al's alsmith al here", "no access for _ here"},
+		"joined names and public id":  {jan, nil, "to jandoe or doejan or jandoemarketing here", "to _ or _ or _ here"},
+		"slug holds the name":         {[]answerPerson{{"Jane", "Doe", "janedoemarketing"}}, nil, "no access to janedoemarketing here", "no access to _ here"},
+		"part of a two-part name":     {[]answerPerson{{"Maria Jose", "Garcia Lopez", "maria-garcia"}}, nil, "no access for maria or lopez here", "no access for _ or _ here"},
+		"email holding the name":      {[]answerPerson{{"Jolene", "Marbury", "kittenlover"}}, nil, "for kittenlovermarbury@example.test here", "for _ here"},
+		"name inside a word":          {[]answerPerson{{"Jolene", "Marbury", "jm"}}, nil, "for privatejolenemail here", "for _ here"},
+		"accents from the public id":  {[]answerPerson{{"José", "Núñez", "jose-nunez"}}, nil, "for jose nunez here", "for _ here"},
+		"name across a line break":    {[]answerPerson{{"Jolene", "Marbury", "jm"}}, nil, "for jolene\nmarbury\u00a0here", "for _ here"},
+		"hyphenated name as one word": {[]answerPerson{{"Li-Na", "Wu", "x9"}}, nil, "no access for lina or linawu or wulina here", "no access for _ or _ or _ here"},
+		"apostrophe name as one word": {[]answerPerson{{"Joan", "D'Arc", "x9"}}, nil, "no access for darc or joandarc here", "no access for _ or _ here"},
+		"code with a long name":       {al, nil, `{"code":"SMITH_STATE"}`, ""},
+		"code kept":                   {al, nil, `{"code":"INVALID_STATE"}`, "code: INVALID_STATE"},
+		"code that is a short name":   {al, nil, `{"code":"AL","errorCode":"AL_SMITH"}`, ""},
 		"code with a profile address known": {[]answerPerson{{"Jolene", "Marbury", "jolene-marbury-4b7c21"}}, []string{"https://www.linkedin.com/in/jolene-marbury-4b7c21/", "urn:li:fsd_profile:ACoAAFakeMemberId9xQ"},
 			`{"exceptionClass":"com.linkedin.restli.server.RestLiServiceException"}`, "exceptionClass: com.linkedin.restli.server.RestLiServiceException"},
 	} {
@@ -267,6 +269,14 @@ func TestWriteAnswerTextHiddenElementsAndInnerData(t *testing.T) {
 		"json in html":     {`<p>Request failed: &#123;&quot;headline&quot;: &quot;senior nurse at mercy&quot;&#125;</p>`, "Request failed: _"},
 		"markup in html":   {`<p>Error &lt;b&gt;senior nurse&lt;/b&gt;</p>`, "Error _"},
 		"brackets in text": {`Request failed: [senior nurse at mercy]`, ""},
+		// sec-smore's review of f3b1d159: each element ends at its own tag.
+		"style in template":       {`<template><style>p</style><p>senior nurse at mercy</p></template><p>Error</p>`, "Error"},
+		"closing tag in a script": {`<script>var tag = "</code>"; var note = "x senior nurse at mercy here"</script><p>Error</p>`, "Error"},
+		"script in code":          {`<code><script>x</script> senior nurse at mercy</code><p>Error</p>`, "Error"},
+		"nested template":         {`<template><template>x</template><p>senior nurse at mercy</p></template><p>Error</p>`, "Error"},
+		"tag cut off in a quote":  {`<p>Error</p><p title="a > senior nurse at mercy`, "Error"},
+		"between two code blocks": {`<code>x</code><p>Please try again</p><code>y</code>`, "Please try again"},
+		"apostrophe sentence":     {`<p>` + answerSentence + `</p>`, answerSentence},
 	} {
 		c := offlineClient(func(req *http.Request) (*http.Response, error) { return response(req, 500, tc.body), nil })
 		_, _, err := c.makeWriteRequest(answerCtx(), apiBase+"/voyagerMessagingDashMessengerMessages?action=createMessage", []byte(`{}`))
