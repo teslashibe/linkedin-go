@@ -501,3 +501,27 @@ func TestWithdrawFixturesHoldNoRealIdentifiers(t *testing.T) {
 		}
 	}
 }
+
+// A failed dialog or withdrawal says what LinkedIn answered, but never a name
+// or id of the sender or the recipient, though both are small-letter words
+// here (smore-agents#1921).
+func TestWithdrawInvitationAnswerTextDropsBothPeople(t *testing.T) {
+	const answer = `{"status":500,"message":"This request can't be completed for fixture recipient (recipient) from sender, invitation 7000000000000000001 RECIPIENT."}`
+	for name, fail := range map[string]func(*withdrawServer, func(*http.Request) (*http.Response, error)){
+		"dialog":     func(s *withdrawServer, f func(*http.Request) (*http.Response, error)) { s.dialog = f },
+		"withdrawal": func(s *withdrawServer, f func(*http.Request) (*http.Response, error)) { s.post = f },
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newWithdrawServer(t)
+			fail(s, func(req *http.Request) (*http.Response, error) { return response(req, 500, answer), nil })
+			_, err := s.client().WithdrawConnectionInvitation(context.Background(), withdrawParams())
+			text, ok := WriteAnswerText(err)
+			if !ok || text != "message: This request can't be completed for _ from _ invitation _ status: 500" {
+				t.Fatalf("text=%q ok=%t err=%v", text, ok, err)
+			}
+			if name == "dialog" != errors.Is(err, ErrWithdrawalNotStarted) {
+				t.Fatalf("err=%v", err)
+			}
+		})
+	}
+}
