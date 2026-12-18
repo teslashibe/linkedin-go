@@ -514,6 +514,71 @@ func (c *Client) GetMemberRelationship(ctx context.Context, memberURN string) (*
 	return member, nil
 }
 
+// ReadInvitationWithdrawal reads one already resolved member's relationship,
+// as GetMemberRelationship does, and also says whether that one read proves
+// invitationURN withdrawn. member is unchanged by the proof: a withdrawn
+// invitation still leaves InvitationState unknown with evidence
+// invitation_state_withdrawn, so no send path reads it as available.
+//
+// withdrawn is true only when the relationship resource is exactly the
+// member's, its invitation union names invitationURN and nothing else, that
+// URN is included exactly once, and that entry says invitationState
+// WITHDRAWN and invitationType SENT. Any other evidence is not proof. The
+// proof is a return value only, never part of the member's JSON.
+func (c *Client) ReadInvitationWithdrawal(ctx context.Context, memberURN, invitationURN string) (member *Member, withdrawn bool, err error) {
+	urn, err := CanonicalMemberURN(memberURN)
+	if err != nil || !receiptURN(invitationURN, "urn:li:fsd_invitation:") {
+		return nil, false, ErrInvalidParams
+	}
+	if c.VerifiedMemberURN() == "" {
+		return nil, false, ErrIdentityUnavailable
+	}
+	member = &Member{URN: urn, InvitationState: "unknown"}
+	relationshipID := "urn:li:fsd_memberRelationship:" + strings.TrimPrefix(urn, "urn:li:fsd_profile:")
+	body, err := c.makeRequest(ctx, apiBase+"/voyagerRelationshipsDashMemberRelationships/"+url.PathEscape(relationshipID))
+	if err != nil {
+		return nil, false, err
+	}
+	if err := parseRelationship(body, relationshipID, member, c.VerifiedMemberURN()); err != nil {
+		return nil, false, err
+	}
+	return member, member.InvitationState == "unknown" && member.InvitationEvidence == "invitation_state_withdrawn" && invitationWithdrawn(body, relationshipID, invitationURN), nil
+}
+
+// invitationWithdrawn is ReadInvitationWithdrawal's proof over the
+// relationship body parseRelationship already accepted.
+func invitationWithdrawn(body []byte, relationshipID, invitationURN string) bool {
+	var root map[string]any
+	if json.Unmarshal(body, &root) != nil || hasIdentityErrorEnvelope(root) {
+		return false
+	}
+	data, _ := root["data"].(map[string]any)
+	if data == nil || hasIdentityErrorEnvelope(data) || firstString(data, "entityUrn") != relationshipID {
+		return false
+	}
+	union, _ := data["memberRelationshipUnion"].(map[string]any)
+	noConnection, _ := union["noConnection"].(map[string]any)
+	if noConnection == nil || firstString(union, "*connection") != "" {
+		return false
+	}
+	invitation, _ := noConnection["invitationUnion"].(map[string]any)
+	if _, none := invitation["noInvitation"]; none || firstString(invitation, "*invitation") != invitationURN {
+		return false
+	}
+	if !uniqueIncludedReference(root, invitationURN) {
+		return false
+	}
+	entries, _ := root["included"].([]any)
+	for _, entry := range entries {
+		obj, _ := entry.(map[string]any)
+		if firstString(obj, "entityUrn") != invitationURN {
+			continue
+		}
+		return !hasIdentityErrorEnvelope(obj) && firstString(obj, "invitationState") == "WITHDRAWN" && firstString(obj, "invitationType") == "SENT"
+	}
+	return false
+}
+
 // Identity reads may contain an empty GraphQL errors list. Ignore only that
 // explicit no-error value; keep receipt and comment validation unchanged.
 func hasIdentityErrorEnvelope(obj map[string]any) bool {

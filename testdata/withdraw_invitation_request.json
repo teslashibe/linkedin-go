@@ -115,8 +115,9 @@
     },
     "requestMetadata": {
       "$type": "proto.sdui.common.RequestMetadata"
-    }
-  },
-  "screenId": "com.linkedin.sdui.flagshipnav.mynetwork.invitations.WithdrawConfirmationDialog",
-  "knownTemplateIds": []
+    },
+    "states": [],
+    "screenId": "com.linkedin.sdui.flagshipnav.mynetwork.invitations.WithdrawConfirmationDialog",
+    "knownTemplateIds": []
+  }
 }

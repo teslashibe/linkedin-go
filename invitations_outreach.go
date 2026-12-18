@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/url"
 	"strings"
@@ -414,13 +415,18 @@ func withdrawInvitationPayload(invitationID, recipient string, profile *Profile)
 			},
 		},
 	}}}
+	// The page's top-level requestedArguments is its own copy of the server
+	// request's, with the screen's states, screenId and knownTemplateIds added;
+	// the top level itself names none of the three but states. With those
+	// three at the top level, as the 12-07 capture was read, LinkedIn answered
+	// 500 (smore-agents#1923).
+	outer := maps.Clone(arguments)
+	outer["states"], outer["screenId"], outer["knownTemplateIds"] = []any{}, withdrawInvitationScreenID, []any{}
 	payload, _ := json.Marshal(map[string]any{
 		"requestId":          withdrawInvitationRequestID,
 		"serverRequest":      map[string]any{"requestId": withdrawInvitationRequestID, "requestedArguments": arguments, "onClientRequestFailureAction": failure},
 		"states":             []any{},
-		"requestedArguments": arguments,
-		"screenId":           withdrawInvitationScreenID,
-		"knownTemplateIds":   []any{},
+		"requestedArguments": outer,
 	})
 	return payload
 }

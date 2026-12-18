@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -523,5 +524,123 @@ func TestWithdrawInvitationAnswerTextDropsBothPeople(t *testing.T) {
 				t.Fatalf("err=%v", err)
 			}
 		})
+	}
+}
+
+// The withdrawal's top level names requestId, serverRequest, states and
+// requestedArguments only. Its requestedArguments is a separate copy of the
+// server request's with states, screenId and knownTemplateIds added, and the
+// server request's keeps its own four keys (smore-agents#1923).
+func TestWithdrawInvitationRequestShape(t *testing.T) {
+	var body map[string]map[string]any
+	raw := withdrawInvitationPayload("7000000000000000001", "urn:li:fsd_profile:RECIPIENT", &Profile{PublicID: "recipient", FirstName: "Fixture", LastName: "Person"})
+	var top map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &top); err != nil {
+		t.Fatal(err)
+	}
+	keys := func(m map[string]any) []string {
+		out := make([]string, 0, len(m))
+		for k := range m {
+			out = append(out, k)
+		}
+		sort.Strings(out)
+		return out
+	}
+	topKeys := make(map[string]any, len(top))
+	for k := range top {
+		topKeys[k] = nil
+	}
+	if got := keys(topKeys); !reflect.DeepEqual(got, []string{"requestId", "requestedArguments", "serverRequest", "states"}) {
+		t.Fatalf("top-level keys %v", got)
+	}
+	if string(top["states"]) != "[]" {
+		t.Errorf("states %s", top["states"])
+	}
+	body = map[string]map[string]any{}
+	for _, name := range []string{"serverRequest", "requestedArguments"} {
+		var m map[string]any
+		if err := json.Unmarshal(top[name], &m); err != nil {
+			t.Fatal(err)
+		}
+		body[name] = m
+	}
+	inner, _ := body["serverRequest"]["requestedArguments"].(map[string]any)
+	if got := keys(inner); !reflect.DeepEqual(got, []string{"$type", "payload", "requestMetadata", "requestedStateKeys"}) {
+		t.Errorf("server request arguments keys %v", got)
+	}
+	outer := body["requestedArguments"]
+	if got := keys(outer); !reflect.DeepEqual(got, []string{"$type", "knownTemplateIds", "payload", "requestMetadata", "requestedStateKeys", "screenId", "states"}) {
+		t.Errorf("top-level arguments keys %v", got)
+	}
+	if outer["screenId"] != withdrawInvitationScreenID || !reflect.DeepEqual(outer["states"], []any{}) || !reflect.DeepEqual(outer["knownTemplateIds"], []any{}) {
+		t.Errorf("top-level arguments additions %v %v %v", outer["screenId"], outer["states"], outer["knownTemplateIds"])
+	}
+	for _, key := range []string{"$type", "payload", "requestMetadata", "requestedStateKeys"} {
+		if !reflect.DeepEqual(outer[key], inner[key]) {
+			t.Errorf("%s differs between the two copies", key)
+		}
+	}
+}
+
+// ReadInvitationWithdrawal proves a withdrawal only for the one invitation the
+// member's own relationship names, included once, WITHDRAWN and SENT. The
+// member's state stays unknown either way, and the proof is never in its JSON.
+func TestReadInvitationWithdrawal(t *testing.T) {
+	const (
+		rel   = `"entityUrn":"urn:li:fsd_memberRelationship:RECIPIENT"`
+		union = `"memberRelationshipUnion":{"noConnection":{"memberDistance":"DISTANCE_2","invitationUnion":{"*invitation":"urn:li:fsd_invitation:7000000000000000001"}}}`
+		entry = `{"entityUrn":"urn:li:fsd_invitation:7000000000000000001","invitationState":"WITHDRAWN","invitationType":"SENT"}`
+	)
+	body := func(data, included string) string { return `{"data":{` + data + `},"included":[` + included + `]}` }
+	for name, tc := range map[string]struct {
+		body, invitation string
+		withdrawn        bool
+		state, evidence  string
+		err              error
+	}{
+		"withdrawn":          {body(rel+","+union, entry), withdrawInvitationURN, true, "unknown", "invitation_state_withdrawn", nil},
+		"another invitation": {body(rel+","+union, entry), "urn:li:fsd_invitation:7000000000000000002", false, "unknown", "invitation_state_withdrawn", nil},
+		"included twice":     {body(rel+","+union, entry+","+entry), withdrawInvitationURN, false, "unknown", "invitation_not_included", nil},
+		"not included":       {body(rel+","+union, ""), withdrawInvitationURN, false, "unknown", "invitation_not_included", nil},
+		"unbound resource":   {body(union, entry), withdrawInvitationURN, false, "unknown", "invitation_state_withdrawn", nil},
+		"other member":       {body(`"entityUrn":"urn:li:fsd_memberRelationship:OTHER",`+union, entry), withdrawInvitationURN, false, "", "", ErrIdentityUnavailable},
+		"pending":            {body(rel+","+union, strings.Replace(entry, "WITHDRAWN", "PENDING", 1)), withdrawInvitationURN, false, "pending", "", nil},
+		"ignored":            {body(rel+","+union, strings.Replace(entry, "WITHDRAWN", "IGNORED", 1)), withdrawInvitationURN, false, "unknown", "invitation_state_ignored", nil},
+		"received":           {body(rel+","+union, strings.Replace(entry, `"SENT"`, `"RECEIVED"`, 1)), withdrawInvitationURN, false, "unknown", "invitation_state_withdrawn", nil},
+		"no type":            {body(rel+","+union, strings.Replace(entry, `,"invitationType":"SENT"`, "", 1)), withdrawInvitationURN, false, "unknown", "invitation_state_withdrawn", nil},
+		"error entry":        {body(rel+","+union, strings.Replace(entry, `}`, `,"errors":[{"message":"x"}]}`, 1)), withdrawInvitationURN, false, "unknown", "invitation_state_withdrawn", nil},
+		"no invitation":      {body(rel+`,"memberRelationshipUnion":{"noConnection":{"invitationUnion":{"noInvitation":{}}}}`, ""), withdrawInvitationURN, false, "available", "", nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newWithdrawServer(t)
+			s.before = tc.body
+			c := s.client()
+			if _, err := c.GetMe(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			member, withdrawn, err := c.ReadInvitationWithdrawal(context.Background(), "urn:li:fsd_profile:RECIPIENT", tc.invitation)
+			if !errors.Is(err, tc.err) || err == nil && tc.err != nil {
+				t.Fatalf("err=%v", err)
+			}
+			if err != nil {
+				return
+			}
+			if withdrawn != tc.withdrawn || member.InvitationState != tc.state || member.InvitationEvidence != tc.evidence {
+				t.Fatalf("withdrawn=%t member=%+v", withdrawn, member)
+			}
+			encoded, _ := json.Marshal(member)
+			if strings.Contains(string(encoded), "fsd_invitation") || strings.Contains(strings.ToLower(string(encoded)), "withdrawn\":") {
+				t.Errorf("member JSON %s", encoded)
+			}
+			if len(s.requests) != 0 {
+				t.Errorf("%d writes", len(s.requests))
+			}
+		})
+	}
+	c := newWithdrawServer(t).client()
+	for _, bad := range [][2]string{{"not-a-member", withdrawInvitationURN}, {"urn:li:fsd_profile:RECIPIENT", "urn:li:invitation:1"}, {"urn:li:fsd_profile:RECIPIENT", ""}} {
+		if _, _, err := c.ReadInvitationWithdrawal(context.Background(), bad[0], bad[1]); !errors.Is(err, ErrInvalidParams) {
+			t.Errorf("%v: err=%v", bad, err)
+		}
 	}
 }
