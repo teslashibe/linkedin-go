@@ -15,6 +15,7 @@ var Excluded = map[string]string{
 	"OpenOutreach":                 "host-owned operation-scoped sender proof and prepared writes under an account lease",
 	"FindActivityConversation":     "host-owned exact approved recipient inbox check",
 	"GetMemberRelationship":        "host-owned bounded acceptance polling of previously resolved recipients",
+	"ReadInvitationWithdrawal":     "host-owned read-back of one withdrawal the host sent; no raw provider tool",
 	"ListRecentConnections":        "host-owned account connection observations with durable authorization and allowance",
 	"ListActivityConversations":    "host-owned private inbox category pagination with durable authorization and allowance",
 	"GetActivityConversations":     "host-owned private inbox sync with durable authorization and allowance",
