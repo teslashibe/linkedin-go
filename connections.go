@@ -49,12 +49,7 @@ func (c *Client) ListRecentConnections(ctx context.Context, expectedSender strin
 	if p.Start < 0 || p.Count < 1 || p.Count > 49 || p.Start > 1_000_000 {
 		return nil, ErrInvalidParams
 	}
-	q := url.Values{
-		"decorationId": {"com.linkedin.voyager.dash.deco.web.mynetwork.ConnectionListWithProfile-16"},
-		"q":            {"search"}, "sortType": {"RECENTLY_ADDED"},
-		"start": {strconv.Itoa(p.Start)}, "count": {strconv.Itoa(p.Count)},
-	}
-	body, err := c.makeRequest(ctx, apiBase+"/relationships/dash/connections?"+q.Encode())
+	body, err := c.connectionPage(ctx, p)
 	if err != nil {
 		return nil, err
 	}
@@ -159,4 +154,13 @@ func connectionBinds(connection, sender, recipient string) bool {
 	senderID := strings.TrimPrefix(sender, "urn:li:fsd_profile:")
 	recipientID := strings.TrimPrefix(recipient, "urn:li:fsd_profile:")
 	return suffix == recipientID || suffix == "("+senderID+","+recipientID+")" || suffix == "("+recipientID+","+senderID+")"
+}
+
+func (c *Client) connectionPage(ctx context.Context, p RecentConnectionsParams) ([]byte, error) {
+	q := url.Values{
+		"decorationId": {"com.linkedin.voyager.dash.deco.web.mynetwork.ConnectionListWithProfile-16"},
+		"q":            {"search"}, "sortType": {"RECENTLY_ADDED"},
+		"start": {strconv.Itoa(p.Start)}, "count": {strconv.Itoa(p.Count)},
+	}
+	return c.makeRequest(ctx, apiBase+"/relationships/dash/connections?"+q.Encode())
 }

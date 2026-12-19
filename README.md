@@ -1,6 +1,6 @@
 # linkedin-go
 
-A lean, zero-dependency Go client for LinkedIn people search and profile scraping.
+A Go client for LinkedIn member, network, feed and analytics workflows.
 
 ```go
 import "github.com/teslashibe/linkedin-go"
@@ -258,3 +258,23 @@ these fields. Unknown strings, URLs, cookies, request text and response bodies
 are not retained. A generic rate limit does not establish a weekly invitation or
 personalized-note quota. Diagnostic parsing does not change dispatch, retry,
 cooldown or uncertain-write handling.
+
+## Member reports and connections
+
+Call GetMe to verify the session, then pass the canonical member URN
+to MemberAnalytics, RecentProfileViewers or ReadMemberNetwork. Hosts must
+authorize aggregate reports, visible viewers and network reads separately.
+These methods are excluded from the generic MCP server.
+
+MemberAnalytics accepts overview, content, audience, top_posts,
+profile_views and search_appearances. Content, audience and top_posts
+accept inclusive UTC dates within the last 365 days. The default is seven
+days. Viewer charts use weekly buckets for 90 and 365 days. Reported
+totals can differ from the sum of the points. RecentProfileViewers returns
+only visibly identified people on the initial page.
+
+ReadMemberNetwork with degree 1 reads up to 49 connections in descending
+connection order. Resume with NextStart and deduplicate by MemberURN.
+Revisit the head before finishing because pages move. Missing entries alone
+do not prove a removal. Degree 2 and ConnectionOf filters use ranked search
+pages of ten. The search total is capped. A nil NextStart ends that traversal.
