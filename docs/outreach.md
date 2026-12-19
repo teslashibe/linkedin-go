@@ -104,6 +104,23 @@ available relationship read; `verifyQuotaAndCreateV2` remains the authoritative
 write-time check. Account-specific quotas and recipient restrictions remain live
 release gates.
 
+## Withdrawing an invitation
+
+Call `ReadInvitationWithdrawal` for the exact recipient and invitation, use
+`WithdrawConnectionInvitation` only when pending and read back the result.
+A relationship with a single matching SENT entry and an explicit JSON null
+state can still have a Withdraw action in Sent. In that case only, the
+withdrawal methods check for a confirmation action bound to both IDs. A
+missing field, unknown string, unrelated action or empty page proves nothing.
+The general relationship and invitation-send paths do not use this fallback.
+
+The lookup checks at most ten pages per call within the first 2,560 rows.
+Descending invitation IDs guide the search. Only the matching action can
+prove eligibility. A client can remember a page number, but rechecks the
+action before dispatch. The Sent pagination POST is a read. A missing row
+never proves a successful withdrawal. Read back the exact SENT and WITHDRAWN
+entry or an explicit no-invitation relationship before recording success.
+
 ## Comment ancestry and acknowledgement fidelity
 
 `ResolveCommentTarget` accepts strict LinkedIn HTTPS `/feed/update/<URN>` and

@@ -68,6 +68,7 @@ type Client struct {
 	requestGate     RequestGate
 	activityQueries ActivityQueries
 
+	sentPageHint   atomic.Int32 // offset hint only, never a cached invitation or eligibility result
 	warmedUp       atomic.Bool
 	identityMu     sync.Mutex    // serializes proof invalidation and publication
 	verifiedMember atomic.Value  // string; proof from the last strict GetMe
