@@ -205,16 +205,21 @@ type UserCommentParams struct {
 // --- Group types ---
 
 type Group struct {
-	URN         string `json:"urn"`
-	ID          string `json:"id"`
-	Name        string `json:"name"`
-	Description string `json:"description,omitempty"`
-	MemberCount int    `json:"memberCount,omitempty"`
-	GroupURL    string `json:"groupUrl,omitempty"`
-	LogoURL     string `json:"logoUrl,omitempty"`
-	Rules       string `json:"rules,omitempty"`
-	IsPrivate   bool   `json:"isPrivate,omitempty"`
-	IsMember    bool   `json:"isMember,omitempty"`
+	MemberSummary       string `json:"memberSummary,omitempty"`
+	Membership          string `json:"membership,omitempty"`
+	PublicVisibility    *bool  `json:"publicVisibility,omitempty"`
+	DirectJoinEnabled   *bool  `json:"directJoinEnabled,omitempty"`
+	PostApprovalEnabled *bool  `json:"postApprovalEnabled,omitempty"`
+	URN                 string `json:"urn"`
+	ID                  string `json:"id"`
+	Name                string `json:"name"`
+	Description         string `json:"description,omitempty"`
+	MemberCount         int    `json:"memberCount,omitempty"`
+	GroupURL            string `json:"groupUrl,omitempty"`
+	LogoURL             string `json:"logoUrl,omitempty"`
+	Rules               string `json:"rules,omitempty"`
+	IsPrivate           bool   `json:"isPrivate,omitempty"`
+	IsMember            bool   `json:"isMember,omitempty"`
 }
 
 type GroupPost struct {
@@ -246,7 +251,7 @@ type GroupPostParams struct {
 	GroupID string
 	Start   int
 	Count   int
-	SortBy  string // "RECENT" or "TOP", default "RECENT"
+	SortBy  string // empty or RECENT uses provider group feed order
 }
 
 type GroupMemberParams struct {

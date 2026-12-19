@@ -36,13 +36,16 @@ type GetGroupInput struct {
 }
 
 func getGroup(ctx context.Context, c *linkedin.Client, in GetGroupInput) (any, error) {
+	if _, err := c.GetMe(ctx); err != nil {
+		return nil, err
+	}
 	return c.GetGroup(ctx, in.GroupID)
 }
 
 // GetGroupPostsInput is the typed input for linkedin_get_group_posts.
 type GetGroupPostsInput struct {
 	GroupID string `json:"group_id" jsonschema:"description=LinkedIn group ID,required"`
-	SortBy  string `json:"sort_by,omitempty" jsonschema:"description=sort order; allowed: RECENT,TOP,default=RECENT"`
+	SortBy  string `json:"sort_by,omitempty" jsonschema:"description=use RECENT for the provider feed order,default=RECENT"`
 	Start   int    `json:"start,omitempty" jsonschema:"description=pagination offset,minimum=0,default=0"`
 	Count   int    `json:"count,omitempty" jsonschema:"description=results per page,minimum=1,maximum=49,default=10"`
 }
@@ -90,22 +93,30 @@ func getGroupMembers(ctx context.Context, c *linkedin.Client, in GetGroupMembers
 }
 
 // GetMyGroupsInput is the typed input for linkedin_get_my_groups.
-type GetMyGroupsInput struct{}
+type GetMyGroupsInput struct {
+	Start int `json:"start,omitempty" jsonschema:"minimum=0,default=0"`
+	Count int `json:"count,omitempty" jsonschema:"minimum=1,maximum=50,default=10"`
+}
 
-func getMyGroups(ctx context.Context, c *linkedin.Client, _ GetMyGroupsInput) (any, error) {
-	return c.GetMyGroups(ctx)
+func getMyGroups(ctx context.Context, c *linkedin.Client, in GetMyGroupsInput) (any, error) {
+	if in.Count == 0 {
+		in.Count = 10
+	}
+	return c.ListMyGroups(ctx, in.Start, in.Count)
 }
 
 // JoinGroupInput is the typed input for linkedin_join_group.
 type JoinGroupInput struct {
-	GroupID string `json:"group_id" jsonschema:"description=LinkedIn group ID to join,required"`
+	ExpectedName string `json:"expected_name" jsonschema:"description=Exact group name from the reviewed group,required"`
+	GroupID      string `json:"group_id" jsonschema:"description=LinkedIn group ID to join,required"`
 }
 
 func joinGroup(ctx context.Context, c *linkedin.Client, in JoinGroupInput) (any, error) {
-	if err := c.JoinGroup(ctx, in.GroupID); err != nil {
-		return nil, err
+	me, e := c.GetMe(ctx)
+	if e != nil {
+		return nil, e
 	}
-	return map[string]any{"ok": true, "group_id": in.GroupID}, nil
+	return c.RequestGroupMembership(ctx, me.URN, in.GroupID, in.ExpectedName)
 }
 
 // LeaveGroupInput is the typed input for linkedin_leave_group.
@@ -164,13 +175,13 @@ var groupTools = []mcptool.Tool{
 	mcptool.Define[*linkedin.Client, GetMyGroupsInput](
 		"linkedin_get_my_groups",
 		"List the groups the authenticated user belongs to",
-		"GetMyGroups",
+		"ListMyGroups",
 		getMyGroups,
 	),
 	mcptool.Define[*linkedin.Client, JoinGroupInput](
 		"linkedin_join_group",
-		"Send a membership request to join a LinkedIn group",
-		"JoinGroup",
+		"Request membership for a reviewed group and check whether it is pending or approved",
+		"RequestGroupMembership",
 		joinGroup,
 	),
 	mcptool.Define[*linkedin.Client, LeaveGroupInput](

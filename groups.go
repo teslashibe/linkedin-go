@@ -11,6 +11,9 @@ import (
 // SearchGroups searches for LinkedIn groups matching the given keywords.
 // Uses the same GraphQL search infrastructure as SearchPeople.
 func (c *Client) SearchGroups(ctx context.Context, p GroupSearchParams) ([]Group, error) {
+	if p.Start < 0 {
+		return nil, ErrInvalidParams
+	}
 	count := p.Count
 	if count <= 0 {
 		count = 10
@@ -45,6 +48,10 @@ func (c *Client) SearchGroups(ctx context.Context, p GroupSearchParams) ([]Group
 		return nil, fmt.Errorf("%w: %v", ErrParseFailed, err)
 	}
 
+	if resp.Data.Data.SearchDashClustersByAll.Elements == nil {
+		return nil, ErrParseFailed
+	}
+	seen := map[string]bool{}
 	groups := make([]Group, 0)
 	for i := range resp.Included {
 		ent := &resp.Included[i]
@@ -54,125 +61,25 @@ func (c *Client) SearchGroups(ctx context.Context, p GroupSearchParams) ([]Group
 		if ent.Title == nil {
 			continue
 		}
-		g := Group{URN: ent.TrackingURN}
+		id := extractGroupID(ent.NavigationURL)
+		if !validGroupID(id) || seen[id] || strings.TrimSpace(string(*ent.Title)) == "" {
+			continue
+		}
+		seen[id] = true
+		g := Group{ID: id, URN: groupPrefix + id, GroupURL: groupURL(id)}
 		g.Name = string(*ent.Title)
-		if ent.PrimarySubtitle != nil {
-			g.Description = string(*ent.PrimarySubtitle)
+
+		if ent.SecondarySubtitle != nil {
+			g.Description = string(*ent.SecondarySubtitle)
 		}
-		if ent.NavigationURL != "" {
-			g.GroupURL = ent.NavigationURL
-			g.ID = extractGroupID(ent.NavigationURL)
-		}
+		g.MemberSummary = flexTextString(ent.PrimarySubtitle)
 		groups = append(groups, g)
+		if len(groups) == count {
+			break
+		}
 	}
 
 	return groups, nil
-}
-
-// GetGroup retrieves full group metadata by group ID.
-func (c *Client) GetGroup(ctx context.Context, groupID string) (*Group, error) {
-	if groupID == "" {
-		return nil, fmt.Errorf("%w: group ID required", ErrInvalidParams)
-	}
-	reqURL := fmt.Sprintf("%s/groups/groups/%s", apiBase, groupID)
-
-	body, err := c.makeRequest(ctx, reqURL)
-	if err != nil {
-		return nil, err
-	}
-
-	var raw map[string]interface{}
-	if err := json.Unmarshal(body, &raw); err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrParseFailed, err)
-	}
-
-	g := &Group{ID: groupID}
-	if urn, ok := raw["entityUrn"].(string); ok {
-		g.URN = urn
-	}
-	if name, ok := raw["name"].(string); ok {
-		g.Name = name
-	}
-	if desc, ok := raw["description"].(string); ok {
-		g.Description = desc
-	}
-	if count, ok := raw["memberCount"].(float64); ok {
-		g.MemberCount = int(count)
-	}
-	if rules, ok := raw["rules"].(string); ok {
-		g.Rules = rules
-	}
-	if vis, ok := raw["visibility"].(string); ok {
-		g.IsPrivate = vis == "PRIVATE"
-	}
-	g.GroupURL = fmt.Sprintf("https://www.linkedin.com/groups/%s", groupID)
-
-	return g, nil
-}
-
-// GetGroupPosts returns paginated posts from a group's feed.
-func (c *Client) GetGroupPosts(ctx context.Context, p GroupPostParams) ([]GroupPost, error) {
-	if p.GroupID == "" {
-		return nil, fmt.Errorf("%w: group ID required", ErrInvalidParams)
-	}
-	count := p.Count
-	if count <= 0 {
-		count = 10
-	}
-	sortBy := p.SortBy
-	if sortBy == "" {
-		sortBy = "RECENT"
-	}
-
-	reqURL := fmt.Sprintf("%s/groups/groups/%s/posts?q=group&start=%d&count=%d&sortBy=%s",
-		apiBase, url.PathEscape(p.GroupID), p.Start, count, sortBy)
-
-	body, err := c.makeRequest(ctx, reqURL)
-	if err != nil {
-		return nil, err
-	}
-
-	var resp struct {
-		Elements []json.RawMessage `json:"elements"`
-	}
-	if err := json.Unmarshal(body, &resp); err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrParseFailed, err)
-	}
-
-	posts := make([]GroupPost, 0, len(resp.Elements))
-	for _, raw := range resp.Elements {
-		var elem map[string]interface{}
-		if err := json.Unmarshal(raw, &elem); err != nil {
-			continue
-		}
-		post := GroupPost{}
-		if urn, ok := elem["entityUrn"].(string); ok {
-			post.URN = urn
-		}
-		if author, ok := elem["author"].(string); ok {
-			post.AuthorURN = author
-		}
-		if commentary, ok := elem["commentary"].(map[string]interface{}); ok {
-			if text, ok := commentary["text"].(string); ok {
-				post.Text = text
-			}
-		}
-		if text, ok := elem["text"].(string); ok && post.Text == "" {
-			post.Text = text
-		}
-		if created, ok := elem["createdAt"].(float64); ok {
-			post.CreatedAt = int64(created)
-		}
-		if likes, ok := elem["likeCount"].(float64); ok {
-			post.LikeCount = int(likes)
-		}
-		if comments, ok := elem["commentCount"].(float64); ok {
-			post.CommentCount = int(comments)
-		}
-		posts = append(posts, post)
-	}
-
-	return posts, nil
 }
 
 // GetGroupMembers returns paginated members of a group.
@@ -236,60 +143,6 @@ func (c *Client) GetGroupMembers(ctx context.Context, p GroupMemberParams) ([]Gr
 	return members, nil
 }
 
-// GetMyGroups returns all groups the authenticated user is a member of.
-func (c *Client) GetMyGroups(ctx context.Context) ([]Group, error) {
-	reqURL := fmt.Sprintf("%s/groups/memberships?q=member&start=0&count=50", apiBase)
-
-	body, err := c.makeRequest(ctx, reqURL)
-	if err != nil {
-		return nil, err
-	}
-
-	var resp struct {
-		Elements []json.RawMessage `json:"elements"`
-	}
-	if err := json.Unmarshal(body, &resp); err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrParseFailed, err)
-	}
-
-	groups := make([]Group, 0, len(resp.Elements))
-	for _, raw := range resp.Elements {
-		var elem map[string]interface{}
-		if err := json.Unmarshal(raw, &elem); err != nil {
-			continue
-		}
-		g := Group{IsMember: true}
-		if urn, ok := elem["*group"].(string); ok {
-			g.URN = urn
-			g.ID = extractURNIDFromGroups(urn)
-		}
-		if group, ok := elem["group"].(map[string]interface{}); ok {
-			if name, ok := group["name"].(string); ok {
-				g.Name = name
-			}
-			if count, ok := group["memberCount"].(float64); ok {
-				g.MemberCount = int(count)
-			}
-		}
-		if g.ID != "" {
-			g.GroupURL = fmt.Sprintf("https://www.linkedin.com/groups/%s", g.ID)
-		}
-		groups = append(groups, g)
-	}
-
-	return groups, nil
-}
-
-// JoinGroup sends a membership request to join a group.
-func (c *Client) JoinGroup(ctx context.Context, groupID string) error {
-	if groupID == "" {
-		return fmt.Errorf("%w: group ID required", ErrInvalidParams)
-	}
-	reqURL := fmt.Sprintf("%s/groups/groups/%s/members?action=join", apiBase, url.PathEscape(groupID))
-	_, err := c.makePostRequest(ctx, reqURL, []byte("{}"))
-	return err
-}
-
 // LeaveGroup removes the authenticated user from a group.
 func (c *Client) LeaveGroup(ctx context.Context, groupID string) error {
 	if groupID == "" {
@@ -320,25 +173,4 @@ func (c *Client) CreateGroupPost(ctx context.Context, p CreateGroupPostParams) e
 
 	_, err = c.makePostRequest(ctx, reqURL, data)
 	return err
-}
-
-func extractGroupID(navURL string) string {
-	u, err := url.Parse(navURL)
-	if err != nil {
-		return ""
-	}
-	path := strings.TrimRight(u.Path, "/")
-	parts := strings.Split(path, "/")
-	if len(parts) == 0 {
-		return ""
-	}
-	return parts[len(parts)-1]
-}
-
-func extractURNIDFromGroups(urn string) string {
-	parts := strings.Split(urn, ":")
-	if len(parts) == 0 {
-		return urn
-	}
-	return parts[len(parts)-1]
 }
