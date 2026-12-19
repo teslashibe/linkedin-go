@@ -53,6 +53,12 @@ func (c *Client) makeGuardedWriteRequest(ctx context.Context, requestURL string,
 // makeWriteRequestAs is the one write path, with the headers of the LinkedIn
 // web surface being written to. Every error but a *WriteError precedes dispatch.
 func (c *Client) makeWriteRequestAs(ctx context.Context, requestURL string, payload []byte, guard func() error, apply func(map[string]string)) ([]byte, http.Header, error) {
+	return c.doWriteAs(ctx, http.MethodPost, requestURL, payload, guard, apply, false)
+}
+
+// doWriteAs never follows redirects or replays a mutation. Only operations
+// with a documented empty receipt opt into accepting HTTP 204.
+func (c *Client) doWriteAs(ctx context.Context, method, requestURL string, payload []byte, guard func() error, apply func(map[string]string), allowEmpty bool) ([]byte, http.Header, error) {
 	if guard != nil {
 		ctx = context.WithValue(ctx, preparedWriteGuardKey{}, guard)
 	}
@@ -73,7 +79,7 @@ func (c *Client) makeWriteRequestAs(ctx context.Context, requestURL string, payl
 	if err := c.gateBeforeRequest(ctx); err != nil {
 		return nil, nil, err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, requestURL, bytes.NewReader(payload))
+	req, err := http.NewRequestWithContext(ctx, method, requestURL, bytes.NewReader(payload))
 	if err != nil {
 		return nil, nil, ErrInvalidParams
 	}
@@ -107,7 +113,10 @@ func (c *Client) makeWriteRequestAs(ctx context.Context, requestURL string, payl
 	}
 	defer resp.Body.Close()
 	c.absorbSetCookies(resp)
-	observation := c.observeResponse(http.MethodPost, resp)
+	observation := c.observeResponse(method, resp)
+	if allowEmpty && resp.StatusCode == http.StatusNoContent {
+		return nil, resp.Header.Clone(), nil
+	}
 	var body []byte
 	failed := resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusCreated
 	if failed {
