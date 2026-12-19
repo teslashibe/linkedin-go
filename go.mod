@@ -1,13 +1,13 @@
 module github.com/teslashibe/linkedin-go
 
-go 1.25.5
+go 1.26.0
 
 toolchain go1.26.11
 
 require (
 	github.com/mark3labs/mcp-go v0.54.0
 	github.com/teslashibe/mcptool v0.1.0
-	golang.org/x/net v0.57.0
+	golang.org/x/net v0.64.0
 )
 
 require (
@@ -21,6 +21,6 @@ require (
 	github.com/spf13/cast v1.7.1 // indirect
 	github.com/wk8/go-ordered-map/v2 v2.1.8 // indirect
 	github.com/yosida95/uritemplate/v3 v3.0.2 // indirect
-	golang.org/x/text v0.40.0 // indirect
+	golang.org/x/text v0.44.0 // indirect
 	gopkg.in/yaml.v3 v3.0.1 // indirect
 )
