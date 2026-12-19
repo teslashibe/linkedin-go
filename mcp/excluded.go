@@ -12,6 +12,8 @@ package mcp
 //   - if the method is unsuitable for an agent (internal observability,
 //     auth-only helper, etc.), add it here with a reason
 var Excluded = map[string]string{
+	"GetMyGroups":                  "compatibility wrapper for ListMyGroups",
+	"JoinGroup":                    "compatibility wrapper without the exact group name and verified membership receipt",
 	"OpenOutreach":                 "host-owned operation-scoped sender proof and prepared writes under an account lease",
 	"FindActivityConversation":     "host-owned exact approved recipient inbox check",
 	"GetMemberRelationship":        "host-owned bounded acceptance polling of previously resolved recipients",
