@@ -41,6 +41,7 @@ type ActivityMessage struct {
 	// Kind is human, system or unknown. Only human may count as a reply.
 	Kind          string `json:"kind"`
 	HasAttachment bool   `json:"hasAttachment"`
+	Forwarded     bool   `json:"-"`
 }
 type ActivityConversationPage struct {
 	Conversations []ActivityConversation `json:"conversations"`
@@ -356,7 +357,9 @@ func (raw rawActivityMessage) parse(conversation string) (ActivityMessage, error
 				generated = true
 			case "audio", "externalMedia", "file", "vectorImage", "video":
 				m.HasAttachment = true
-			case "forwardedMessageContent", "repliedMessageContent":
+			case "forwardedMessageContent":
+				m.Forwarded = true
+			case "repliedMessageContent":
 			default:
 				unknown = true
 			}

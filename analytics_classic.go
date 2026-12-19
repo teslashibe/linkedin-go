@@ -59,7 +59,16 @@ func (r *AnalyticsReport) posts(report any, ref map[string]any) bool {
 	start, _ := time.Parse(time.DateOnly, r.StartDate)
 	end, _ := time.Parse(time.DateOnly, r.EndDate)
 	days := int(end.Sub(start)/(24*time.Hour)) + 1
-	if metric != r.RankedBy || period != "Past "+strconv.Itoa(days)+" days" && period != start.Format("January 2")+" - "+end.Format("January 2") {
+	// LinkedIn elides the second month on a same-month custom range.
+	// A rolling label cannot prove an arbitrary historical range.
+	matches := period == start.Format("January 2")+" - "+end.Format("January 2")
+	if start.Year() == end.Year() && start.Month() == end.Month() {
+		matches = matches || period == start.Format("January 2")+" - "+end.Format("2")
+	}
+	if !r.customRange && period == "Past "+strconv.Itoa(days)+" days" {
+		matches = true
+	}
+	if metric != r.RankedBy || !matches {
 		return false
 	}
 	posts := []AnalyticsPost{}

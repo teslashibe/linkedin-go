@@ -15,6 +15,7 @@ type AnalyticsQuery struct {
 	Days               int
 	StartDate, EndDate string
 	Metric             string
+	PostURN            string
 }
 
 // Validate rejects unsupported filters before opening a session. The viewer
@@ -27,6 +28,16 @@ func (q AnalyticsQuery) Validate() error {
 func (q AnalyticsQuery) window(now time.Time) (time.Time, time.Time, string, error) {
 	end := now.UTC().Truncate(24 * time.Hour)
 	invalid := func() (time.Time, time.Time, string, error) { return time.Time{}, time.Time{}, "", ErrInvalidParams }
+	if q.View == "post" {
+		id, ok := strings.CutPrefix(q.PostURN, "urn:li:activity:")
+		if !ok || !numericID(id) || q.Metric != "" || q.Days != 0 || q.StartDate != "" || q.EndDate != "" {
+			return invalid()
+		}
+		return time.Time{}, time.Time{}, "", nil
+	}
+	if q.PostURN != "" {
+		return invalid()
+	}
 	if q.Metric != "" && (q.View != "top_posts" || (q.Metric != "impressions" && q.Metric != "engagements")) {
 		return invalid()
 	}
@@ -87,6 +98,8 @@ type AnalyticsPost struct {
 	Value       int64  `json:"value"`
 }
 type AnalyticsReport struct {
+	PostURN     string `json:"post_urn,omitempty"`
+	customRange bool
 	Interval    string                        `json:"interval,omitempty"`
 	View        string                        `json:"view"`
 	StartDate   string                        `json:"start_date,omitempty"`
@@ -128,6 +141,9 @@ func (c *Client) MemberAnalytics(ctx context.Context, sender string, q Analytics
 	report := newReport(q.View)
 	var path string
 	switch q.View {
+	case "post":
+		report.PostURN = q.PostURN
+		path = "/analytics/post-summary/" + q.PostURN + "/"
 	case "overview":
 		path = creatorPage
 	case "search_appearances":
@@ -143,6 +159,7 @@ func (c *Client) MemberAnalytics(ctx context.Context, sender string, q Analytics
 		}
 		return report, nil
 	case "top_posts":
+		report.customRange = period == "custom"
 		report.RankedBy = q.Metric
 		if report.RankedBy == "" {
 			report.RankedBy = "impressions"
@@ -167,6 +184,10 @@ func (c *Client) MemberAnalytics(ctx context.Context, sender string, q Analytics
 		return nil, err
 	}
 	switch q.View {
+	case "post":
+		if !report.postSummary(b) {
+			return nil, ErrParseFailed
+		}
 	case "overview":
 		if !report.overview(b) {
 			return nil, ErrParseFailed
