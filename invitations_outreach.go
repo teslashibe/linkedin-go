@@ -444,6 +444,10 @@ func withdrawInvitationPayload(invitationID, recipient string, profile *Profile)
 // errors list is a withdrawal; listed errors, or an error toast among the
 // answer's own actions, are a refusal; anything else is unknown.
 func withdrawalOutcome(body []byte) error {
+	return serverRequestOutcome(body, writeUnknownWithdrawalReceipt)
+}
+
+func serverRequestOutcome(body []byte, reason string) error {
 	var responses []map[string]any
 	for _, line := range bytes.Split(body, []byte("\n")) {
 		line = bytes.TrimSpace(line)
@@ -459,7 +463,7 @@ func withdrawalOutcome(body []byte) error {
 		}
 	}
 	if len(responses) != 1 {
-		return unknownReceiptReason(writeUnknownWithdrawalReceipt)
+		return unknownReceiptReason(reason)
 	}
 	response := responses[0]
 	listed, isList := response["errors"].([]any)
@@ -467,7 +471,7 @@ func withdrawalOutcome(body []byte) error {
 		return &WriteError{StatusCode: http.StatusOK, Cause: ErrWriteRejected}
 	}
 	if !isList {
-		return unknownReceiptReason(writeUnknownWithdrawalReceipt)
+		return unknownReceiptReason(reason)
 	}
 	return nil
 }

@@ -285,6 +285,11 @@ func (c *Client) sendComment(ctx context.Context, p CreateCommentParams, target 
 		return nil, err
 	}
 	urn, err := commentReceipt(body, headers.Get("X-RestLi-Id"), headers.Get("Location"), target, p.Text, sender)
+	if WriteUnknownDetail(err) == commentReceiptDetailUnsupported {
+		if confirmed, ok := c.confirmCommentReference(ctx, body, headers.Get("X-RestLi-Id"), headers.Get("Location"), target, p.Text, sender); ok {
+			urn, err = confirmed, nil
+		}
+	}
 	if err != nil {
 		return nil, err
 	}

@@ -174,6 +174,7 @@ const (
 	writeUnknownCommentReceipt      = "comment_receipt"
 	writeUnknownCommentHeader       = "comment_header"
 	writeUnknownInvitationReceipt   = "invitation_receipt"
+	writeUnknownFeedReceipt         = "feed_receipt"
 	writeUnknownWithdrawalReceipt   = "withdrawal_receipt"
 	writeUnknownIdentityMismatch    = "identity_mismatch"
 	writeUnknownRequestMismatch     = "request_mismatch"
@@ -205,7 +206,7 @@ func WriteUnknownReason(err error) string {
 		case writeUnknownTransport, writeUnknownResponseBody, writeUnknownResponseContent,
 			writeUnknownResponseStatus, writeUnknownCreationValue, writeUnknownMessageReceipt,
 			writeUnknownConversationReceipt, writeUnknownCommentReceipt, writeUnknownCommentHeader,
-			writeUnknownInvitationReceipt, writeUnknownWithdrawalReceipt, writeUnknownIdentityMismatch,
+			writeUnknownInvitationReceipt, writeUnknownWithdrawalReceipt, writeUnknownFeedReceipt, writeUnknownIdentityMismatch,
 			writeUnknownRequestMismatch, writeUnknownAttachmentReceipt:
 			return outcome.unknownReason
 		}
