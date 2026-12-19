@@ -129,3 +129,30 @@ func TestAnalyticsRedirectAndLimit(t *testing.T) {
 		}
 	}
 }
+
+func TestAnalyticsProfileIntervals(t *testing.T) {
+	end := time.Date(2026, 12, 19, 0, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		days, step int
+		interval   string
+	}{{7, 1, "day"}, {14, 7, "week"}, {28, 7, "week"}, {90, 7, "week"}, {365, 7, "week"}, {14, 1, "day"}} {
+		var data []chartDatum
+		for i := (tc.days - 1) / tc.step; i >= 0; i-- {
+			value := int64(i + 1)
+			data = append(data, chartDatum{X: end.AddDate(0, 0, -tc.step*i).UnixMilli(), Y: &value})
+		}
+		parse := func() (*AnalyticsReport, bool) {
+			raw, _ := json.Marshal(data)
+			body := cardFixture("stats", `["$","div",null,{"children":["5","Profile viewers"],"series":[{"name":"Viewers","data":`+string(raw)+`}]}]`)
+			r := newReport("profile_views")
+			return r, r.profile([]byte(body), tc.days)
+		}
+		if r, ok := parse(); !ok || r.Interval != tc.interval || r.StartDate != end.AddDate(0, 0, 1-tc.days).Format(time.DateOnly) || len(r.Series["profile_viewers"]) != len(data) {
+			t.Fatal(tc, r)
+		}
+		data[0].X += 24 * 60 * 60 * 1000
+		if _, ok := parse(); ok {
+			t.Fatalf("accepted shifted bucket for %d days", tc.days)
+		}
+	}
+}

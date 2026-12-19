@@ -191,7 +191,9 @@ func (r *AnalyticsReport) profile(b []byte, days int) bool {
 	start := end.AddDate(0, 0, 1-days)
 	r.Interval = "day"
 	step := 1
-	if days >= 90 {
+	// LinkedIn currently switches to week-ending points as early as day 14.
+	// Recognize either representation only with full, evenly spaced coverage.
+	if days > 7 && len(data) == (days+6)/7 {
 		step = 7
 		r.Interval = "week"
 	}

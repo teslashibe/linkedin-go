@@ -269,7 +269,7 @@ These methods are excluded from the generic MCP server.
 MemberAnalytics accepts overview, content, audience, top_posts,
 profile_views and search_appearances. Content, audience and top_posts
 accept inclusive UTC dates within the last 365 days. The default is seven
-days. Viewer charts use weekly buckets for 90 and 365 days. Reported
+days. Read the interval field for day or week buckets on viewer charts. Reported
 totals can differ from the sum of the points. RecentProfileViewers returns
 only visibly identified people on the initial page.
 
