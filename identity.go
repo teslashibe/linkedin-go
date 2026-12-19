@@ -515,8 +515,10 @@ func (c *Client) GetMemberRelationship(ctx context.Context, memberURN string) (*
 }
 
 // ReadInvitationWithdrawal reads one already resolved member's relationship,
-// as GetMemberRelationship does, and also says whether that one read proves
-// invitationURN withdrawn. member is unchanged by the proof: a withdrawn
+// as GetMemberRelationship does, and also says whether that relationship proves
+// invitationURN withdrawn. An exact SENT invitation with explicit null state
+// can read pending only if Sent also offers that recipient and invitation
+// for withdrawal. The general relationship read stays unchanged. A withdrawn
 // invitation still leaves InvitationState unknown with evidence
 // invitation_state_withdrawn, so no send path reads it as available.
 //
@@ -542,12 +544,28 @@ func (c *Client) ReadInvitationWithdrawal(ctx context.Context, memberURN, invita
 	if err := parseRelationship(body, relationshipID, member, c.VerifiedMemberURN()); err != nil {
 		return nil, false, err
 	}
-	return member, member.InvitationState == "unknown" && member.InvitationEvidence == "invitation_state_withdrawn" && invitationWithdrawn(body, relationshipID, invitationURN), nil
+	if member.InvitationState == "unknown" && member.InvitationEvidence == "invitation_state_missing" {
+		ok, err := c.confirmNullSent(ctx, body, relationshipID, urn, invitationURN)
+		if err != nil {
+			return nil, false, err
+		}
+		if ok {
+			member.InvitationState, member.InvitationEvidence = "pending", ""
+		}
+	}
+	return member, member.InvitationEvidence == "invitation_state_withdrawn" && sentEntryState(body, relationshipID, invitationURN, "WITHDRAWN"), nil
 }
 
-// invitationWithdrawn is ReadInvitationWithdrawal's proof over the
-// relationship body parseRelationship already accepted.
-func invitationWithdrawn(body []byte, relationshipID, invitationURN string) bool {
+func (c *Client) confirmNullSent(ctx context.Context, body []byte, relationship, recipient, invitation string) (bool, error) {
+	if !sentEntryState(body, relationship, invitation, nil) {
+		return false, nil
+	}
+	return c.sentInvitationPending(ctx, recipient, invitation)
+}
+
+// sentEntryState matches one bound SENT entry in a parsed relationship.
+// A JSON null is distinct from an omitted, empty or malformed field.
+func sentEntryState(body []byte, relationshipID, invitationURN string, expected any) bool {
 	var root map[string]any
 	if json.Unmarshal(body, &root) != nil || hasIdentityErrorEnvelope(root) {
 		return false
@@ -574,7 +592,8 @@ func invitationWithdrawn(body []byte, relationshipID, invitationURN string) bool
 		if firstString(obj, "entityUrn") != invitationURN {
 			continue
 		}
-		return !hasIdentityErrorEnvelope(obj) && firstString(obj, "invitationState") == "WITHDRAWN" && firstString(obj, "invitationType") == "SENT"
+		state, present := obj["invitationState"]
+		return present && state == expected && !hasIdentityErrorEnvelope(obj) && obj["invitationType"] == "SENT"
 	}
 	return false
 }

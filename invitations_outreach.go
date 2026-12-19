@@ -170,7 +170,7 @@ func (c *Client) WithdrawConnectionInvitation(ctx context.Context, p WithdrawInv
 	if recipient == me.URN {
 		return nil, ErrInvalidParams
 	}
-	pending, err := c.pendingInvitation(ctx, recipient, me.URN)
+	pending, err := c.pendingInvitation(ctx, recipient, me.URN, p.InvitationURN)
 	if err != nil {
 		return nil, err
 	}
@@ -229,7 +229,7 @@ func withdrawInvitationID(raw string) (string, bool) {
 
 // pendingInvitation reads the member's relationship and returns the pending
 // invitation's URN. connected, available and unproven states never return one.
-func (c *Client) pendingInvitation(ctx context.Context, recipient, viewer string) (string, error) {
+func (c *Client) pendingInvitation(ctx context.Context, recipient, viewer, expected string) (string, error) {
 	member := &Member{URN: recipient, InvitationState: "unknown"}
 	relationshipID := "urn:li:fsd_memberRelationship:" + strings.TrimPrefix(recipient, "urn:li:fsd_profile:")
 	body, err := c.makeRequest(ctx, apiBase+"/voyagerRelationshipsDashMemberRelationships/"+url.PathEscape(relationshipID))
@@ -249,6 +249,15 @@ func (c *Client) pendingInvitation(ctx context.Context, recipient, viewer string
 		return "", ErrInvitationNotPending
 	case "pending":
 	default:
+		if member.InvitationEvidence == "invitation_state_missing" {
+			ok, err := c.confirmNullSent(ctx, body, relationshipID, recipient, expected)
+			if err != nil {
+				return "", err
+			}
+			if ok {
+				return expected, nil
+			}
+		}
 		return "", ErrEligibilityUnknown
 	}
 	// parseRelationship proved this reference is unique and PENDING.
