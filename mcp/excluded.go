@@ -22,6 +22,7 @@ var Excluded = map[string]string{
 	"ListActivityConversations":    "host-owned private inbox category pagination with durable authorization and allowance",
 	"GetActivityConversations":     "host-owned private inbox sync with durable authorization and allowance",
 	"GetActivityMessages":          "host-owned private conversation sync with durable authorization and allowance",
+	"ListActivityMessages":         "host-owned private message history with owner authorization and request allowance",
 	"AuthSnapshot":                 "host-owned encrypted session refresh after fenced operations",
 	"VerifiedMemberURN":            "host-owned strict authenticated proof for fenced session refresh",
 	"GetMe":                        "host-owned authenticated connection identity probe",

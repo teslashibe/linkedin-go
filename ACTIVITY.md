@@ -16,6 +16,7 @@ After `GetMe` proves the expected canonical member:
   absence of a thread is not evidence that the thread does not exist.
 - `FindActivityConversation` checks an exact recipient pair and rejects groups
   or mismatched participants.
+- `ListActivityMessages` reads a thread from the beginning. Follow its `NextCursor` toward newer messages until `Complete`, even on an empty page.
 - `GetActivityMessages` follows an opaque backwards cursor. Only an explicit
   null cursor proves exhaustion. Missing or repeated cursors fail closed.
 
