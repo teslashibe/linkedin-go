@@ -181,3 +181,63 @@ func TestActivityNormalizedNullReference(t *testing.T) {
 		t.Fatalf("nullable reference rejected: %v", err)
 	}
 }
+
+func TestListActivityMessagesForward(t *testing.T) {
+	const sender = "urn:li:fsd_profile:SELF"
+	const thread = "urn:li:msg_conversation:t"
+	var calls atomic.Int32
+	c := offlineClient(func(r *http.Request) (*http.Response, error) {
+		variables := r.URL.Query().Get("variables")
+		if !strings.Contains(variables, "count:1") || strings.Contains(variables, "prevCursor:") {
+			t.Errorf("unexpected history parameters %s", variables)
+		}
+		if calls.Add(1) == 1 {
+			if strings.Contains(variables, "nextCursor:") {
+				t.Error("first request has cursor")
+			}
+			return response(r, 200, `{"data":{"messengerMessagesByConversation":{"metadata":{"prevCursor":null,"nextCursor":"a+/="},"elements":[]}}}`), nil
+		}
+		if !strings.Contains(variables, ",nextCursor:a+/=)") {
+			t.Errorf("cursor lost: %s", variables)
+		}
+		return response(r, 200, `{"data":{"messengerMessagesByConversation":{"metadata":{"prevCursor":"unrelated","nextCursor":null},"elements":[{"entityUrn":"urn:li:msg_message:later","deliveredAt":1700000001234,"sender":{"hostIdentityUrn":"urn:li:fsd_profile:SELF"},"body":{"text":"later"}}]}}}`), nil
+	})
+	c.verifiedMember.Store(sender)
+	first, e := c.ListActivityMessages(t.Context(), sender, thread, "", 1)
+	if e != nil || first.Complete || first.NextCursor != "a+/=" || len(first.Messages) != 0 {
+		t.Fatalf("first page %+v %v", first, e)
+	}
+	second, e := c.ListActivityMessages(t.Context(), sender, thread, first.NextCursor, 1)
+	if e != nil || !second.Complete || second.NextCursor != "" || len(second.Messages) != 1 || second.Messages[0].Kind != "human" || second.Messages[0].ConversationURN != thread || calls.Load() != 2 {
+		t.Fatalf("second page %+v %v", second, e)
+	}
+}
+
+func TestListActivityMessagesFailsClosed(t *testing.T) {
+	for _, metadata := range []string{`{"prevCursor":null}`, `{"nextCursor":""}`, `{"nextCursor":true}`, `{"nextCursor":"` + strings.Repeat("a", 4097) + `"}`} {
+		c := activityFixtureClient(t, `{"data":{"messengerMessagesByConversation":{"metadata":`+metadata+`,"elements":[]}}}`)
+		if p, err := c.ListActivityMessages(t.Context(), "urn:li:fsd_profile:SELF", "urn:li:msg_conversation:t", "same", 1); !errors.Is(err, ErrParseFailed) || p != nil {
+			t.Fatalf("invalid continuation accepted: %v", err)
+		}
+	}
+}
+
+func TestListActivityMessagesTerminalEcho(t *testing.T) {
+	const prefix = `{"data":{"messengerMessagesByConversation":{"metadata":{"prevCursor":null,"nextCursor":"end"},"elements":`
+	for _, tc := range []struct {
+		rows     string
+		complete bool
+	}{
+		{"[]", true}, {"null", false}, {`[{"entityUrn":"urn:li:msg_message:later","deliveredAt":1700000001234}]`, false},
+	} {
+		c := activityFixtureClient(t, prefix+tc.rows+"}}}")
+		page, err := c.ListActivityMessages(t.Context(), "urn:li:fsd_profile:SELF", "urn:li:msg_conversation:t", "end", 1)
+		if tc.complete {
+			if err != nil || page == nil || !page.Complete || page.NextCursor != "" || len(page.Messages) > 0 {
+				t.Fatalf("terminal echo: %+v %v", page, err)
+			}
+		} else if !errors.Is(err, ErrParseFailed) || page != nil {
+			t.Fatal("invalid repeated page accepted")
+		}
+	}
+}

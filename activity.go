@@ -102,51 +102,89 @@ func (c *Client) GetActivityConversations(ctx context.Context, expectedSender st
 // GetActivityMessages follows an opaque backwards cursor for one conversation.
 // Empty pages may have a next cursor; Complete requires explicit null cursor.
 func (c *Client) GetActivityMessages(ctx context.Context, expectedSender, conversationURN, previousCursor string, count int) (*ActivityMessagePage, error) {
-	if err := c.activitySender(expectedSender); err != nil {
+	items, previous, err := c.activityMessages(ctx, expectedSender, conversationURN, previousCursor, count, "prevCursor")
+	if err != nil {
 		return nil, err
 	}
-	if !validActivityURN(conversationURN, "msg_conversation") || count < 1 || count > 100 || len(previousCursor) > 4096 {
-		return nil, ErrInvalidParams
+	return &ActivityMessagePage{Messages: items, PreviousCursor: previous, Complete: previous == ""}, nil
+}
+
+// ActivityHistoryPage follows the forward continuation from the start of a thread.
+type ActivityHistoryPage struct {
+	Messages   []ActivityMessage `json:"messages"`
+	NextCursor string            `json:"nextCursor,omitempty"`
+	Complete   bool              `json:"complete"`
+}
+
+// ListActivityMessages starts at the beginning of a conversation and follows
+// nextCursor toward newer messages. A null prevCursor can be present on every
+// page and says nothing about forward completion.
+func (c *Client) ListActivityMessages(ctx context.Context, expectedSender, conversationURN, nextCursor string, count int) (*ActivityHistoryPage, error) {
+	items, next, err := c.activityMessages(ctx, expectedSender, conversationURN, nextCursor, count, "nextCursor")
+	if err != nil {
+		return nil, err
+	}
+	if len(items) > count {
+		return nil, ErrParseFailed
+	}
+	return &ActivityHistoryPage{Messages: items, NextCursor: next, Complete: next == ""}, nil
+}
+
+func (c *Client) activityMessages(ctx context.Context, expectedSender, conversationURN, cursor string, count int, field string) ([]ActivityMessage, string, error) {
+	if err := c.activitySender(expectedSender); err != nil {
+		return nil, "", err
+	}
+	if !validActivityURN(conversationURN, "msg_conversation") || count < 1 || count > 100 || len(cursor) > 4096 {
+		return nil, "", ErrInvalidParams
 	}
 	q := c.activityQueries.Messages
 	if q == "" {
 		q = defaultActivityQueries.Messages
 	}
 	variables := "(conversationUrn:" + url.QueryEscape(conversationURN) + ",count:" + strconv.Itoa(count)
-	if previousCursor != "" {
-		variables += ",prevCursor:" + url.QueryEscape(previousCursor)
+	if cursor != "" {
+		variables += "," + field + ":" + url.QueryEscape(cursor)
 	}
 	body, err := c.activityQuery(ctx, q, variables+")")
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	node, err := activityNode(body, "messengerMessagesByConversation")
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	var page struct {
 		Elements []rawActivityMessage       `json:"elements"`
 		Metadata map[string]json.RawMessage `json:"metadata"`
 	}
 	if json.Unmarshal(node, &page) != nil || page.Elements == nil {
-		return nil, ErrParseFailed
+		return nil, "", ErrParseFailed
 	}
-	rawCursor, ok := page.Metadata["prevCursor"]
+	rawCursor, ok := page.Metadata[field]
 	if !ok {
-		return nil, ErrParseFailed
+		return nil, "", ErrParseFailed
 	}
-	out := &ActivityMessagePage{Messages: make([]ActivityMessage, 0, len(page.Elements)), Complete: string(rawCursor) == "null"}
-	if !out.Complete && (json.Unmarshal(rawCursor, &out.PreviousCursor) != nil || out.PreviousCursor == "" || out.PreviousCursor == previousCursor) {
-		return nil, ErrParseFailed
+	var next string
+	if string(rawCursor) != "null" && (json.Unmarshal(rawCursor, &next) != nil || next == "" || (field == "nextCursor" && len(next) > 4096)) {
+		return nil, "", ErrParseFailed
 	}
+	// At the end of forward history LinkedIn can echo the submitted cursor
+	// on a genuinely empty page. Check the raw rows before any filtering.
+	if next != "" && next == cursor {
+		if field != "nextCursor" || len(page.Elements) != 0 {
+			return nil, "", ErrParseFailed
+		}
+		next = ""
+	}
+	messages := make([]ActivityMessage, 0, len(page.Elements))
 	for _, raw := range page.Elements {
 		m, err := raw.parse(conversationURN)
 		if err != nil {
-			return nil, err
+			return nil, "", err
 		}
-		out.Messages = append(out.Messages, m)
+		messages = append(messages, m)
 	}
-	return out, nil
+	return messages, next, nil
 }
 func (c *Client) activitySender(expected string) error {
 	canonical, err := CanonicalMemberURN(expected)
